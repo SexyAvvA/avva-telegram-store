@@ -116,72 +116,82 @@ export default async function handler(req, res) {
     if (update.message) {
       const message = update.message;
       const chatId = String(message.chat.id);
-      const rawText = message.caption || message.text || "";
-      const text = makeAvvaPost(rawText);
+      const rawText = message.caption || message.text || '';
+      const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
       if (chatId !== owner) {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: "Доступ запрещён."
-        });
-        return res.status(200).send("OK");
+        await telegram('sendMessage', { chat_id: chatId, text: 'Доступ запрещён.' });
+        return res.status(200).send('OK');
       }
 
-      if (message.text === "/start" || message.text === "/help") {
-        await telegram("sendMessage", {
+      if (message.text === '/start' || message.text === '/help') {
+        await telegram('sendMessage', {
           chat_id: chatId,
-          text: "AvvA Studio готов к работе.\n\nОтправь фото товара с описанием или просто текст. Я подготовлю публикацию для проверки."
+          text: 'AvvA Studio готов к работе.\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
         });
-        return res.status(200).send("OK");
+        return res.status(200).send('OK');
       }
 
-      const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
       if (!rawText && !photo) {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: "Отправь текст или фото товара с описанием."
-        });
-        return res.status(200).send("OK");
+        await telegram('sendMessage', { chat_id: chatId, text: 'Отправь фото товара или готовое описание текстом.' });
+        return res.status(200).send('OK');
       }
 
-      const saved = await db("drafts", "POST", [{
-        owner_chat_id: chatId,
-        text,
-        photo_file_id: photo,
-        status: "draft"
-      }]);
-      const draft = Array.isArray(saved) ? saved[0] : null;
-      if (!draft?.id) throw new Error("Supabase did not return the created draft.");
-
-      const previewText = `ПРЕДПРОСМОТР AVVA STUDIO\n\n${text || "Без описания"}\n\nОпубликовать?`;
-      const keyboard = {
-        inline_keyboard: [[
-          { text: "Опубликовать", callback_data: `publish:${draft.id}` },
-          { text: "Отклонить", callback_data: `reject:${draft.id}` }
-        ]]
-      };
-
+      // Photo starts a guided product-details conversation in the owner's private chat.
       if (photo) {
-        await telegram("sendPhoto", {
+        const saved = await db('drafts', 'POST', [{
+          owner_chat_id: chatId,
+          text: '__AWAITING_PRODUCT_DETAILS__' + (rawText ? '\n' + rawText : ''),
+          photo_file_id: photo,
+          status: 'draft'
+        }]);
+        const draft = Array.isArray(saved) ? saved[0] : null;
+        if (!draft?.id) throw new Error('Supabase did not return the pending draft.');
+        await telegram('sendMessage', {
           chat_id: chatId,
-          photo,
-          caption: previewText.length <= 1024
-            ? previewText
-            : `${previewText.slice(0, 980)}…\nПолный текст сохранён в черновике.`,
-          reply_markup: keyboard
+          text: 'Фото получил! Теперь напиши данные одним сообщением:\n\n1. Название товара\n2. Цвет\n3. Фасон / посадка\n4. Размеры\n5. Материал\n6. Цена\n7. Особенности или описание\n\nЕсли чего-то не знаешь — напиши «не знаю». Я не буду придумывать характеристики.'
         });
-        if (previewText.length > 1024) {
-          await telegram("sendMessage", { chat_id: chatId, text });
-        }
-      } else {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: previewText,
-          reply_markup: keyboard
-        });
+        return res.status(200).send('OK');
       }
-    }
 
+      // Complete the newest pending photo draft when the owner replies with details.
+      const pending = await db(
+        `drafts?owner_chat_id=eq.${encodeURIComponent(owner)}&status=eq.draft&text=like.${encodeURIComponent('__AWAITING_PRODUCT_DETAILS__%')}&order=id.desc&limit=1&select=*`
+      );
+      const pendingDraft = Array.isArray(pending) ? pending[0] : null;
+      if (pendingDraft) {
+        const previousCaption = String(pendingDraft.text || '').split('\n').slice(1).join('\n').trim();
+        const combinedDetails = [previousCaption, rawText].filter(Boolean).join('\n');
+        const formatted = makeAvvaPost(combinedDetails);
+        await db(`drafts?id=eq.${encodeURIComponent(pendingDraft.id)}&status=eq.draft`, 'PATCH', { text: formatted });
+        const previewText = `ПРЕДПРОСМОТР AVVA STUDIO\n\n${formatted}\n\nОпубликовать?`;
+        const keyboard = { inline_keyboard: [[
+          { text: 'Опубликовать', callback_data: `publish:${pendingDraft.id}` },
+          { text: 'Отклонить', callback_data: `reject:${pendingDraft.id}` }
+        ]] };
+        await telegram('sendPhoto', {
+          chat_id: chatId,
+          photo: pendingDraft.photo_file_id,
+          caption: previewText.length <= 1024 ? previewText : `${previewText.slice(0, 980)}…\nПолный текст отправлю отдельным сообщением.`,
+          reply_markup: keyboard
+        });
+        if (previewText.length > 1024) await telegram('sendMessage', { chat_id: chatId, text: formatted });
+        return res.status(200).send('OK');
+      }
+
+      const formatted = makeAvvaPost(rawText);
+      const saved = await db('drafts', 'POST', [{ owner_chat_id: chatId, text: formatted, photo_file_id: null, status: 'draft' }]);
+      const draft = Array.isArray(saved) ? saved[0] : null;
+      if (!draft?.id) throw new Error('Supabase did not return the created draft.');
+      await telegram('sendMessage', {
+        chat_id: chatId,
+        text: `ПРЕДПРОСМОТР AVVA STUDIO\n\n${formatted}\n\nОпубликовать?`,
+        reply_markup: { inline_keyboard: [[
+          { text: 'Опубликовать', callback_data: `publish:${draft.id}` },
+          { text: 'Отклонить', callback_data: `reject:${draft.id}` }
+        ]] }
+      });
+    }
     if (update.callback_query) {
       const query = update.callback_query;
       const chatId = String(query.message?.chat?.id || "");
