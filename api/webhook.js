@@ -77,7 +77,8 @@ function makeAvvaPost(rawText) {
     "• Материал: " + (values.material || "уточняется"),
     "• Цена: " + (values.price || "уточняется"),
     values.delivery ? "• Доставка: " + values.delivery : "",
-    "", "Заказать: https://t.me/AvvA_store_bot", "",
+    "", "Заказать: https://t.me/AvvA_store_bot",
+    "Вопросы и связь: https://t.me/justavva", "",
     "AVvA — Wear your identity."
   ].filter(Boolean).join("\n");
 }
