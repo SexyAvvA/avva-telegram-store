@@ -196,6 +196,18 @@ export default async function handler(req, res) {
           return res.status(200).send("OK");
         }
 
+        if (/^\/orders(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
+          const orders = await db("orders?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&order=created_at.desc&limit=10&select=order_number,status,payment_status,total_uzs");
+          if (!Array.isArray(orders) || orders.length === 0) {
+            await telegram("sendMessage", { chat_id: chatId, text: "У тебя пока нет заказов." });
+          } else {
+            const labels = { awaiting_payment: "Ожидает подтверждения", paid: "Оплачен", processing: "В обработке", shipped: "Отправлен", delivered: "Доставлен", cancelled: "Отменён", refunded: "Возврат", payment_failed: "Ошибка оплаты" };
+            const summary = orders.map(o => "№" + o.order_number + " — " + (labels[o.status] || o.status) + " — " + Number(o.total_uzs).toLocaleString("ru-RU") + " сум").join("\n");
+            await telegram("sendMessage", { chat_id: chatId, text: "ТВОИ ЗАКАЗЫ AVvA\n\n" + summary });
+          }
+          return res.status(200).send("OK");
+        }
+
         const orderReply = message.reply_to_message?.text || "";
         const productMarker = orderReply.match(/AVVA_ORDER_PRODUCT:(\d+)/);
         if (productMarker) {
@@ -267,6 +279,36 @@ export default async function handler(req, res) {
           chat_id: chatId,
           text: "Чтобы посмотреть товары, отправь /catalog."
         });
+        return res.status(200).send("OK");
+      }
+
+      if (/^\/orders(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
+        const orders = await db("orders?order=created_at.desc&limit=10&select=order_number,customer_name,customer_phone,total_uzs,status");
+        if (!Array.isArray(orders) || orders.length === 0) {
+          await telegram("sendMessage", { chat_id: chatId, text: "Заказов пока нет." });
+        } else {
+          const summary = orders.map(o => "№" + o.order_number + " | " + o.customer_name + " | " + o.customer_phone + " | " + Number(o.total_uzs).toLocaleString("ru-RU") + " сум | " + o.status).join("\n");
+          await telegram("sendMessage", { chat_id: chatId, text: "ПОСЛЕДНИЕ ЗАКАЗЫ AVvA\n\n" + summary + "\n\nСтатус: /orderstatus НОМЕР delivered" });
+        }
+        return res.status(200).send("OK");
+      }
+
+      const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
+      if (statusMatch) {
+        const orderNo = statusMatch[1];
+        const status = statusMatch[2].toLowerCase();
+        const found = await db("orders?order_number=eq." + encodeURIComponent(orderNo) + "&select=id,customer_telegram_id,order_number");
+        const order = Array.isArray(found) ? found[0] : null;
+        if (!order) {
+          await telegram("sendMessage", { chat_id: chatId, text: "Заказ с таким номером не найден." });
+        } else {
+          const patch = { status, updated_at: new Date().toISOString() };
+          if (status === "paid") patch.payment_status = "paid";
+          await db("orders?id=eq." + encodeURIComponent(order.id), "PATCH", patch);
+          const labels = { awaiting_payment: "Ожидает подтверждения", paid: "Оплачен", processing: "В обработке", shipped: "Отправлен", delivered: "Доставлен", cancelled: "Отменён", refunded: "Возврат", payment_failed: "Ошибка оплаты" };
+          await telegram("sendMessage", { chat_id: order.customer_telegram_id, text: "Статус твоего заказа AVvA №" + order.order_number + ": " + labels[status] + "." });
+          await telegram("sendMessage", { chat_id: chatId, text: "Статус заказа №" + order.order_number + " обновлён." });
+        }
         return res.status(200).send("OK");
       }
 
