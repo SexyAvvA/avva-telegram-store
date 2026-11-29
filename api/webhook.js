@@ -1,47 +1,74 @@
 const TG = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
 
 async function telegram(method, data) {
-  const r = await fetch(`${TG}/${method}`, {
+  const response = await fetch(`${TG}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
   });
-  return r.json();
+  const result = await response.json();
+  if (!response.ok || !result.ok) {
+    throw new Error(`Telegram ${method} failed: ${result.description || response.statusText}`);
+  }
+  return result;
 }
 
 async function db(path, method = "GET", body) {
-  const r = await fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const response = await fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, {
     method,
     headers: {
-      apikey: process.env.SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: key,
+      Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
       Prefer: "return=representation"
     },
-    body: body ? JSON.stringify(body) : undefined
+    body: body === undefined ? undefined : JSON.stringify(body)
   });
-  return r.json();
+  const raw = await response.text();
+  if (!response.ok) {
+    throw new Error(`Supabase request failed (${response.status}): ${raw}`);
+  }
+  return raw ? JSON.parse(raw) : [];
+}
+
+function requiredEnv() {
+  const names = [
+    "BOT_TOKEN",
+    "OWNER_CHAT_ID",
+    "CHANNEL_ID",
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "WEBHOOK_SECRET"
+  ];
+  const missing = names.filter(name => !process.env[name]);
+  if (missing.length) throw new Error(`Missing environment variables: ${missing.join(", ")}`);
 }
 
 export default async function handler(req, res) {
-  if (req.method !== "POST") return res.status(200).send("AvvA bot is running");
-
-  if (
-    req.headers["x-telegram-bot-api-secret-token"] !==
-    process.env.WEBHOOK_SECRET
-  ) return res.status(401).send("Unauthorized");
-
-  const update = req.body;
-  const owner = String(process.env.OWNER_CHAT_ID || "");
-  const channel = process.env.CHANNEL_ID;
+  if (req.method !== "POST") {
+    return res.status(200).send("AvvA bot is running");
+  }
 
   try {
-    if (update.message) {
-      const m = update.message;
-      const chatId = String(m.chat.id);
-      const text = m.caption || m.text || "";
+    requiredEnv();
 
-      if (m.text === "/id") {
+    if (
+      req.headers["x-telegram-bot-api-secret-token"] !== process.env.WEBHOOK_SECRET
+    ) {
+      return res.status(401).send("Unauthorized");
+    }
+
+    const update = req.body || {};
+    const owner = String(process.env.OWNER_CHAT_ID);
+    const channel = process.env.CHANNEL_ID;
+
+    if (update.message) {
+      const message = update.message;
+      const chatId = String(message.chat.id);
+      const text = message.caption || message.text || "";
+
+      if (message.text === "/id") {
         await telegram("sendMessage", {
           chat_id: chatId,
           text: `Твой Chat ID: ${chatId}`
@@ -57,7 +84,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      if (m.text === "/start" || m.text === "/help") {
+      if (message.text === "/start" || message.text === "/help") {
         await telegram("sendMessage", {
           chat_id: chatId,
           text: "AvvA Studio готов к работе.\n\nОтправь фото товара с описанием или просто текст. Я подготовлю публикацию для проверки."
@@ -65,8 +92,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      const photo = m.photo?.[m.photo.length - 1]?.file_id || null;
-
+      const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
       if (!text && !photo) {
         await telegram("sendMessage", {
           chat_id: chatId,
@@ -81,130 +107,131 @@ export default async function handler(req, res) {
         photo_file_id: photo,
         status: "draft"
       }]);
+      const draft = Array.isArray(saved) ? saved[0] : null;
+      if (!draft?.id) throw new Error("Supabase did not return the created draft.");
 
-      const draft = saved[0];
-
-      const preview = {
-        chat_id: chatId,
-        text: `ПРЕДПРОСМОТР AVVA STUDIO\n\n${text || "Без описания"}\n\nОпубликовать?`,
-        reply_markup: {
-          inline_keyboard: [[
-            { text: "Опубликовать", callback_data: `publish:${draft.id}` },
-            { text: "Отклонить", callback_data: `reject:${draft.id}` }
-          ]]
-        }
+      const previewText = `ПРЕДПРОСМОТР AVVA STUDIO\n\n${text || "Без описания"}\n\nОпубликовать?`;
+      const keyboard = {
+        inline_keyboard: [[
+          { text: "Опубликовать", callback_data: `publish:${draft.id}` },
+          { text: "Отклонить", callback_data: `reject:${draft.id}` }
+        ]]
       };
 
       if (photo) {
         await telegram("sendPhoto", {
           chat_id: chatId,
           photo,
-          caption: preview.text,
-          reply_markup: preview.reply_markup
+          caption: previewText.length <= 1024
+            ? previewText
+            : `${previewText.slice(0, 980)}…\nПолный текст сохранён в черновике.`,
+          reply_markup: keyboard
         });
+        if (previewText.length > 1024) {
+          await telegram("sendMessage", { chat_id: chatId, text });
+        }
       } else {
-        await telegram("sendMessage", preview);
+        await telegram("sendMessage", {
+          chat_id: chatId,
+          text: previewText,
+          reply_markup: keyboard
+        });
       }
     }
 
     if (update.callback_query) {
-      const q = update.callback_query;
-      const chatId = String(q.message.chat.id);
+      const query = update.callback_query;
+      const chatId = String(query.message?.chat?.id || "");
 
       if (chatId !== owner) {
         await telegram("answerCallbackQuery", {
-          callback_query_id: q.id,
+          callback_query_id: query.id,
           text: "Доступ запрещён."
         });
         return res.status(200).send("OK");
       }
 
-      const [action, id] = q.data.split(":");
+      const [action, id] = String(query.data || "").split(":");
+      if (!["publish", "reject"].includes(action) || !/^\d+$/.test(id || "")) {
+        await telegram("answerCallbackQuery", {
+          callback_query_id: query.id,
+          text: "Некорректная команда."
+        });
+        return res.status(200).send("OK");
+      }
+
       const rows = await db(
-        `drafts?id=eq.${encodeURIComponent(id)}&owner_chat_id=eq.${encodeURIComponent(owner)}&status=eq.draft`
+        `drafts?id=eq.${encodeURIComponent(id)}&owner_chat_id=eq.${encodeURIComponent(owner)}&status=eq.draft&select=*`
       );
-      const draft = rows[0];
+      const draft = Array.isArray(rows) ? rows[0] : null;
 
       if (!draft) {
         await telegram("answerCallbackQuery", {
-          callback_query_id: q.id,
+          callback_query_id: query.id,
           text: "Черновик уже обработан."
         });
         return res.status(200).send("OK");
       }
 
       if (action === "reject") {
-        await db(`drafts?id=eq.${id}`, "PATCH", {
+        await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.draft`, "PATCH", {
           status: "rejected"
         });
-
         await telegram("answerCallbackQuery", {
-          callback_query_id: q.id,
+          callback_query_id: query.id,
           text: "Отклонено"
         });
-
         await telegram("editMessageReplyMarkup", {
           chat_id: chatId,
-          message_id: q.message.message_id,
+          message_id: query.message.message_id,
           reply_markup: { inline_keyboard: [] }
         });
-
         await telegram("sendMessage", {
           chat_id: chatId,
-          text: "Черновик отклонён."
+          text: "Черновик отклонён. В канал ничего не отправлено."
         });
       }
 
       if (action === "publish") {
-        await db(`drafts?id=eq.${id}`, "PATCH", {
+        await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.draft`, "PATCH", {
           status: "publishing"
         });
 
-        const result = draft.photo_file_id
-          ? await telegram("sendPhoto", {
-              chat_id: channel,
-              photo: draft.photo_file_id,
-              caption: draft.text || ""
-            })
-          : await telegram("sendMessage", {
-              chat_id: channel,
-              text: draft.text
-            });
+        let published;
+        if (draft.photo_file_id) {
+          published = await telegram("sendPhoto", {
+            chat_id: channel,
+            photo: draft.photo_file_id,
+            ...(draft.text && draft.text.length <= 1024 ? { caption: draft.text } : {})
+          });
+          if (draft.text && draft.text.length > 1024) {
+            await telegram("sendMessage", { chat_id: channel, text: draft.text });
+          }
+        } else {
+          published = await telegram("sendMessage", {
+            chat_id: channel,
+            text: draft.text || ""
+          });
+        }
 
-        if (result.ok) {
-          await db(`drafts?id=eq.${id}`, "PATCH", {
+        if (published.ok) {
+          await db(`drafts?id=eq.${encodeURIComponent(id)}`, "PATCH", {
             status: "published",
             published_at: new Date().toISOString()
           });
-
           await telegram("answerCallbackQuery", {
-            callback_query_id: q.id,
+            callback_query_id: query.id,
             text: "Опубликовано!"
           });
-
           await telegram("sendMessage", {
             chat_id: chatId,
             text: "Публикация успешно размещена в канале."
-          });
-        } else {
-          await db(`drafts?id=eq.${id}`, "PATCH", {
-            status: "failed"
-          });
-
-          await telegram("answerCallbackQuery", {
-            callback_query_id: q.id,
-            text: "Ошибка публикации."
-          });
-
-          await telegram("sendMessage", {
-            chat_id: chatId,
-            text: "Не удалось опубликовать. Проверь права бота в канале."
           });
         }
 
         await telegram("editMessageReplyMarkup", {
           chat_id: chatId,
-          message_id: q.message.message_id,
+          message_id: query.message.message_id,
           reply_markup: { inline_keyboard: [] }
         });
       }
@@ -212,7 +239,7 @@ export default async function handler(req, res) {
 
     return res.status(200).send("OK");
   } catch (error) {
-    console.error(error);
-    return res.status(200).send("OK");
+    console.error("AvvA webhook error:", error);
+    return res.status(500).send("Webhook processing failed");
   }
 }
