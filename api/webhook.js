@@ -405,6 +405,8 @@ export default async function handler(req, res) {
         } else {
           const patch = { status, updated_at: new Date().toISOString() };
           if (status === "paid") patch.payment_status = "paid";
+          if (status === "refunded") patch.payment_status = "refunded";
+          if (status === "payment_failed") patch.payment_status = "failed";
           await db("orders?id=eq." + encodeURIComponent(order.id), "PATCH", patch);
           const labels = { awaiting_payment: "Ожидает подтверждения", paid: "Оплачен", processing: "В обработке", shipped: "Отправлен", delivered: "Доставлен", cancelled: "Отменён", refunded: "Возврат", payment_failed: "Ошибка оплаты" };
           await telegram("sendMessage", { chat_id: order.customer_telegram_id, text: "Статус твоего заказа AVvA №" + order.order_number + ": " + labels[status] + "." });
