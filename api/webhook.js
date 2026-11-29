@@ -43,14 +43,28 @@ function makeAvvaPost(rawText) {
     price: /^(?:цена|стоимость|price)\s*[:—-]/i,
     delivery: /^(?:доставка|delivery)\s*[:—-]/i
   };
+  const numberedFields = { 2: "color", 3: "fit", 4: "sizes", 5: "material", 6: "price" };
   const values = {};
   const description = [];
   let title = "";
-  for (const line of lines) {
-    const key = Object.keys(labels).find(name => labels[name].test(line));
+  for (const originalLine of lines) {
+    const numbered = originalLine.match(/^\s*(\d+)[.)]\s*(.*)$/);
+    const line = numbered ? numbered[2].trim() : originalLine;
+    if (!line) continue;
+    if (numbered && numbered[1] === "1") {
+      title = line.replace(/^(?:название|товар|name)\s*[:—-]\s*/i, "").trim();
+      continue;
+    }
+    if (numbered && numbered[1] === "7") {
+      description.push(line.replace(/^(?:особенности|описание|features|description)\s*[:—-]\s*/i, "").trim());
+      continue;
+    }
+    const numberedKey = numbered ? numberedFields[Number(numbered[1])] : null;
+    const key = numberedKey || Object.keys(labels).find(name => labels[name].test(line));
     if (key) values[key] = line.replace(/^[^:—-]+[:—-]\s*/, "").trim();
-    else if (!title && !/^(?:описание|товар)\s*[:—-]/i.test(line)) title = line.replace(/^(?:описание|товар)\s*[:—-]\s*/i, "").trim();
-    else description.push(line);
+    else if (!title && !/^(?:описание|товар)\s*[:—-]/i.test(line)) {
+      title = line.replace(/^(?:описание|товар|название)\s*[:—-]\s*/i, "").trim();
+    } else description.push(line);
   }
   const detail = description.join(" ");
   return [
@@ -149,7 +163,7 @@ export default async function handler(req, res) {
         if (!draft?.id) throw new Error('Supabase did not return the pending draft.');
         await telegram('sendMessage', {
           chat_id: chatId,
-          text: 'Фото получил! Теперь напиши данные одним сообщением:\n\n1. Название товара\n2. Цвет\n3. Фасон / посадка\n4. Размеры\n5. Материал\n6. Цена\n7. Особенности или описание\n\nЕсли чего-то не знаешь — напиши «не знаю». Я не буду придумывать характеристики.'
+          text: 'Фото получил! Заполни данные одним сообщением (можно просто по номерам):\\n\\n1. Название товара\\n2. Цвет\\n3. Фасон / посадка\\n4. Размеры\\n5. Материал\\n6. Цена\\n7. Особенности или описание\\n\\nЕсли чего-то не знаешь — напиши «не знаю». Я не буду придумывать характеристики.'
         });
         return res.status(200).send('OK');
       }
