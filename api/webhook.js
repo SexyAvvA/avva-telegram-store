@@ -83,6 +83,41 @@ function makeAvvaPost(rawText) {
   ].filter(Boolean).join("\n");
 }
 
+
+function getPostField(text, label) {
+  const match = String(text || "").match(new RegExp("^\\\\s*•\\\\s*" + label + "\\\\s*:\\\\s*(.+)$", "im"));
+  return match ? match[1].trim() : "";
+}
+
+function productFromDraft(draft) {
+  const text = String(draft.text || "");
+  const lines = text.split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+  const title = lines.find((line, index) => index > 0 && !line.startsWith("•") && !/^(?:Заказать:|Вопросы и связь:|AVvA —)/i.test(line)) || "NEW DROP";
+  const priceText = getPostField(text, "Цена");
+  const digits = priceText.replace(/[^0-9]/g, "");
+  const price = digits ? Number(digits) : 0;
+  const sizesText = getPostField(text, "Размеры");
+  const colorText = getPostField(text, "Цвет");
+  return {
+    source_draft_id: draft.id,
+    title,
+    description: text,
+    photo_file_id: draft.photo_file_id || null,
+    price_uzs: Number.isSafeInteger(price) ? price : 0,
+    sizes: sizesText && !/уточн/i.test(sizesText) ? sizesText.split(/[\\/,|;]/).map(v => v.trim()).filter(Boolean) : [],
+    colors: colorText && !/уточн/i.test(colorText) ? colorText.split(/[\\/,|;]/).map(v => v.trim()).filter(Boolean) : [],
+    material: getPostField(text, "Материал") || null,
+    fit: getPostField(text, "Фасон") || null,
+    status: "draft"
+  };
+}
+
+function orderField(text, label) {
+  const match = String(text || "").match(new RegExp("^\\\\s*" + label + "\\\\s*:\\\\s*(.+)$", "im"));
+  return match ? match[1].trim() : "";
+}
+
+
 function requiredEnv() {
   const names = [
     "BOT_TOKEN",
@@ -135,8 +170,120 @@ export default async function handler(req, res) {
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
       if (chatId !== owner) {
-        await telegram('sendMessage', { chat_id: chatId, text: 'Доступ запрещён.' });
-        return res.status(200).send('OK');
+        if (message.text === "/start" || message.text === "/help") {
+          await telegram("sendMessage", {
+            chat_id: chatId,
+            text: "Добро пожаловать в AVvA Store.\\n\\nПосмотреть товары: /catalog\\nВыбери товар, нажми «Заказать» и отправь данные для доставки."
+          });
+          return res.status(200).send("OK");
+        }
+
+        if (/^\\/catalog(?:@\\w+)?(?:\\s|$)/i.test(message.text || "")) {
+          const products = await db("products?status=eq.published&order=created_at.desc&limit=20&select=id,title,price_uzs");
+          if (!Array.isArray(products) || products.length === 0) {
+            await telegram("sendMessage", { chat_id: chatId, text: "Каталог пока пуст. Новые товары скоро появятся." });
+          } else {
+            const keyboard = products.map(product => [{
+              text: product.title.slice(0, 55) + " — " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум",
+              callback_data: "product:" + product.id
+            }]);
+            await telegram("sendMessage", {
+              chat_id: chatId,
+              text: "AVvA STORE — КАТАЛОГ\\n\\nВыбери товар:",
+              reply_markup: { inline_keyboard: keyboard }
+            });
+          }
+          return res.status(200).send("OK");
+        }
+
+        const orderReply = message.reply_to_message?.text || "";
+        const productMarker = orderReply.match(/AVVA_ORDER_PRODUCT:(\\d+)/);
+        if (productMarker) {
+          const productId = productMarker[1];
+          const name = orderField(rawText, "Имя");
+          const phone = orderField(rawText, "Телефон");
+          const address = orderField(rawText, "Адрес");
+          const size = orderField(rawText, "Размер");
+          const color = orderField(rawText, "Цвет");
+          const quantity = Math.max(1, Math.min(20, Number(orderField(rawText, "Количество") || 1)));
+          if (!name || !phone || !address || !/^\\+?[0-9()\\-\\s]{7,20}$/.test(phone) || !Number.isInteger(quantity)) {
+            await telegram("sendMessage", {
+              chat_id: chatId,
+              text: "Не получилось прочитать данные. Ответь на сообщение с оформлением заказа в таком формате:\\nИмя: ...\\nТелефон: +998...\\nАдрес: ...\\nРазмер: ...\\nЦвет: ...\\nКоличество: 1"
+            });
+            return res.status(200).send("OK");
+          }
+          const found = await db("products?id=eq." + encodeURIComponent(productId) + "&status=eq.published&select=*");
+          const product = Array.isArray(found) ? found[0] : null;
+          if (!product) {
+            await telegram("sendMessage", { chat_id: chatId, text: "Этот товар больше недоступен. Открой /catalog, чтобы выбрать другой." });
+            return res.status(200).send("OK");
+          }
+          const unitPrice = Number(product.price_uzs) || 0;
+          const total = unitPrice * quantity;
+          const savedOrder = await db("orders", "POST", [{
+            customer_telegram_id: chatId,
+            customer_username: message.from?.username || null,
+            customer_name: name,
+            customer_phone: phone,
+            delivery_address: address,
+            delivery_note: null,
+            subtotal_uzs: total,
+            delivery_fee_uzs: 0,
+            total_uzs: total,
+            status: "awaiting_payment",
+            payment_status: "unpaid"
+          }]);
+          const order = Array.isArray(savedOrder) ? savedOrder[0] : null;
+          if (!order?.id) throw new Error("Order was not saved.");
+          try {
+            await db("order_items", "POST", [{
+              order_id: order.id,
+              product_id: product.id,
+              product_title: product.title,
+              size: size || null,
+              color: color || null,
+              quantity,
+              unit_price_uzs: unitPrice,
+              line_total_uzs: total
+            }]);
+          } catch (itemError) {
+            await db("orders?id=eq." + encodeURIComponent(order.id), "DELETE");
+            throw itemError;
+          }
+          const orderNo = order.order_number || order.id;
+          await telegram("sendMessage", {
+            chat_id: chatId,
+            text: "Заявка AVvA №" + orderNo + " принята!\\n\\n" + product.title + "\\nКоличество: " + quantity + "\\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\\nДоставка: согласуем отдельно.\\n\\nМенеджер свяжется с тобой для подтверждения заказа и оплаты."
+          });
+          await telegram("sendMessage", {
+            chat_id: owner,
+            text: "НОВЫЙ ЗАКАЗ AVvA №" + orderNo + "\\n\\nТовар: " + product.title + "\\nРазмер: " + (size || "не указан") + "\\nЦвет: " + (color || "не указан") + "\\nКоличество: " + quantity + "\\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\\n\\nИмя: " + name + "\\nТелефон: " + phone + "\\nАдрес: " + address + "\\nПокупатель: " + (message.from?.username ? "@" + message.from.username : chatId)
+          });
+          return res.status(200).send("OK");
+        }
+
+        await telegram("sendMessage", {
+          chat_id: chatId,
+          text: "Чтобы посмотреть товары, отправь /catalog."
+        });
+        return res.status(200).send("OK");
+      }
+
+      if (/^\\/setprice\\s+(\\d+)\\s+([\\d\\s.,]+)/i.test(message.text || "")) {
+        const priceCommand = message.text.match(/^\\/setprice\\s+(\\d+)\\s+([\\d\\s.,]+)/i);
+        const price = Number(priceCommand[2].replace(/[^0-9]/g, ""));
+        if (!Number.isSafeInteger(price) || price <= 0) {
+          await telegram("sendMessage", { chat_id: chatId, text: "Укажи цену числом: /setprice ID 250000" });
+        } else {
+          const updated = await db("products?id=eq." + encodeURIComponent(priceCommand[1]) + "&select=id", "PATCH", { price_uzs: price, status: "published" });
+          if (!Array.isArray(updated) || updated.length === 0) {
+            await telegram("sendMessage", { chat_id: chatId, text: "Товар с таким ID не найден." });
+          } else {
+            await telegram("sendMessage", { chat_id: chatId, text: "Цена сохранена. Товар добавлен в каталог." });
+          }
+        }
+        return res.status(200).send("OK");
       }
 
       if (message.text === '/start' || message.text === '/help') {
@@ -211,6 +358,39 @@ export default async function handler(req, res) {
       const query = update.callback_query;
       const chatId = String(query.message?.chat?.id || "");
 
+      const [action, id] = String(query.data || "").split(":");
+
+      if (action === "product" && /^\\d+$/.test(id || "")) {
+        const rows = await db("products?id=eq." + encodeURIComponent(id) + "&status=eq.published&select=*");
+        const product = Array.isArray(rows) ? rows[0] : null;
+        if (!product) {
+          await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
+          return res.status(200).send("OK");
+        }
+        const caption = product.title + "\\n\\n" + (product.description || "") + "\\n\\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум";
+        const keyboard = { inline_keyboard: [[{ text: "Заказать", callback_data: "order:" + product.id }]] };
+        if (product.photo_file_id) {
+          await telegram("sendPhoto", { chat_id: chatId, photo: product.photo_file_id, caption: caption.slice(0, 1024), reply_markup: keyboard });
+        } else {
+          await telegram("sendMessage", { chat_id: chatId, text: caption.slice(0, 4000), reply_markup: keyboard });
+        }
+        await telegram("answerCallbackQuery", { callback_query_id: query.id });
+        return res.status(200).send("OK");
+      }
+
+      if (action === "order" && /^\\d+$/.test(id || "")) {
+        const rows = await db("products?id=eq." + encodeURIComponent(id) + "&status=eq.published&select=id,title,price_uzs,sizes,colors");
+        const product = Array.isArray(rows) ? rows[0] : null;
+        if (!product) {
+          await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
+          return res.status(200).send("OK");
+        }
+        const prompt = "Оформление заказа AVvA\\nAVVA_ORDER_PRODUCT:" + product.id + "\\n\\nТовар: " + product.title + "\\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум\\nРазмеры: " + ((product.sizes || []).join(", ") || "уточнить у менеджера") + "\\nЦвета: " + ((product.colors || []).join(", ") || "уточнить у менеджера") + "\\n\\nОтветь на это сообщение одним сообщением:\\nИмя: ...\\nТелефон: +998...\\nАдрес: ...\\nРазмер: ...\\nЦвет: ...\\nКоличество: 1";
+        await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
+        await telegram("answerCallbackQuery", { callback_query_id: query.id });
+        return res.status(200).send("OK");
+      }
+
       if (chatId !== owner) {
         await telegram("answerCallbackQuery", {
           callback_query_id: query.id,
@@ -219,8 +399,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      const [action, id] = String(query.data || "").split(":");
-      if (!["publish", "reject"].includes(action) || !/^\d+$/.test(id || "")) {
+      if (!["publish", "reject"].includes(action) || !/^\\d+$/.test(id || "")) {
         await telegram("answerCallbackQuery", {
           callback_query_id: query.id,
           text: "Некорректная команда."
@@ -275,6 +454,15 @@ export default async function handler(req, res) {
         }
 
         try {
+          const productData = productFromDraft(draft);
+          const existingProduct = await db("products?source_draft_id=eq." + encodeURIComponent(draft.id) + "&select=id");
+          let productRow = Array.isArray(existingProduct) ? existingProduct[0] : null;
+          if (!productRow) {
+            const insertedProduct = await db("products", "POST", [productData]);
+            productRow = Array.isArray(insertedProduct) ? insertedProduct[0] : null;
+          }
+          if (!productRow?.id) throw new Error("Product record could not be created.");
+
           if (draft.photo_file_id) {
             await telegram("sendPhoto", {
               chat_id: channel,
@@ -295,13 +483,18 @@ export default async function handler(req, res) {
             status: "published",
             published_at: new Date().toISOString()
           });
+          await db("products?id=eq." + encodeURIComponent(productRow.id), "PATCH", {
+            status: productData.price_uzs > 0 ? "published" : "draft"
+          });
           await telegram("answerCallbackQuery", {
             callback_query_id: query.id,
             text: "Опубликовано!"
           });
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "Публикация успешно размещена в канале."
+            text: productData.price_uzs > 0
+              ? "Публикация размещена. Товар добавлен в каталог (ID: " + productRow.id + ")."
+              : "Публикация размещена. Черновик товара сохранён (ID: " + productRow.id + "). Чтобы добавить его в каталог, укажи цену: /setprice " + productRow.id + " 250000"
           });
         } catch (publishError) {
           await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.publishing`, "PATCH", {
