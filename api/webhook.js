@@ -193,29 +193,37 @@ export default async function handler(req, res) {
       }
 
       if (action === "publish") {
-        await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.draft`, "PATCH", {
-          status: "publishing"
-        });
-
-        let published;
-        if (draft.photo_file_id) {
-          published = await telegram("sendPhoto", {
-            chat_id: channel,
-            photo: draft.photo_file_id,
-            ...(draft.text && draft.text.length <= 1024 ? { caption: draft.text } : {})
+        const claimed = await db(
+          `drafts?id=eq.${encodeURIComponent(id)}&status=eq.draft&select=id`,
+          "PATCH",
+          { status: "publishing" }
+        );
+        if (!Array.isArray(claimed) || claimed.length === 0) {
+          await telegram("answerCallbackQuery", {
+            callback_query_id: query.id,
+            text: "Этот черновик уже обрабатывается."
           });
-          if (draft.text && draft.text.length > 1024) {
-            await telegram("sendMessage", { chat_id: channel, text: draft.text });
-          }
-        } else {
-          published = await telegram("sendMessage", {
-            chat_id: channel,
-            text: draft.text || ""
-          });
+          return res.status(200).send("OK");
         }
 
-        if (published.ok) {
-          await db(`drafts?id=eq.${encodeURIComponent(id)}`, "PATCH", {
+        try {
+          if (draft.photo_file_id) {
+            await telegram("sendPhoto", {
+              chat_id: channel,
+              photo: draft.photo_file_id,
+              ...(draft.text && draft.text.length <= 1024 ? { caption: draft.text } : {})
+            });
+            if (draft.text && draft.text.length > 1024) {
+              await telegram("sendMessage", { chat_id: channel, text: draft.text });
+            }
+          } else {
+            await telegram("sendMessage", {
+              chat_id: channel,
+              text: draft.text || ""
+            });
+          }
+
+          await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.publishing`, "PATCH", {
             status: "published",
             published_at: new Date().toISOString()
           });
@@ -227,6 +235,19 @@ export default async function handler(req, res) {
             chat_id: chatId,
             text: "Публикация успешно размещена в канале."
           });
+        } catch (publishError) {
+          await db(`drafts?id=eq.${encodeURIComponent(id)}&status=eq.publishing`, "PATCH", {
+            status: "failed"
+          });
+          await telegram("answerCallbackQuery", {
+            callback_query_id: query.id,
+            text: "Не удалось опубликовать."
+          });
+          await telegram("sendMessage", {
+            chat_id: chatId,
+            text: "Ошибка публикации. Черновик помечен как failed. Проверь права бота в канале и логи."
+          });
+          throw publishError;
         }
 
         await telegram("editMessageReplyMarkup", {
