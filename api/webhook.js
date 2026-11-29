@@ -486,17 +486,19 @@ export default async function handler(req, res) {
         return res.status(200).send('OK');
       }
 
-      const formatted = makeAvvaPost(rawText);
-      const saved = await db('drafts', 'POST', [{ owner_chat_id: chatId, text: formatted, photo_file_id: null, status: 'draft' }]);
+      // Text-only product submissions also enter the guided details flow.
+      // Do not create a preview full of "уточняется" before asking the owner.
+      const saved = await db('drafts', 'POST', [{
+        owner_chat_id: chatId,
+        text: '__AWAITING_PRODUCT_DETAILS__\\n' + rawText,
+        photo_file_id: null,
+        status: 'draft'
+      }]);
       const draft = Array.isArray(saved) ? saved[0] : null;
-      if (!draft?.id) throw new Error('Supabase did not return the created draft.');
+      if (!draft?.id) throw new Error('Supabase did not return the pending draft.');
       await telegram('sendMessage', {
         chat_id: chatId,
-        text: `ПРЕДПРОСМОТР AVVA STUDIO\n\n${formatted}\n\nОпубликовать?`,
-        reply_markup: { inline_keyboard: [[
-          { text: 'Опубликовать', callback_data: `publish:${draft.id}` },
-          { text: 'Отклонить', callback_data: `reject:${draft.id}` }
-        ]] }
+        text: 'Принял товар: ' + (rawText || 'без названия') + '\\n\\nТеперь пришли данные одним сообщением:\\n\\n1. Название товара\\n2. Цвет\\n3. Фасон / посадка\\n4. Размеры\\n5. Материал\\n6. Цена\\n7. Особенности или описание\\n\\nЕсли чего-то не знаешь — напиши «не знаю». После ответа я отправлю готовый предпросмотр в этот личный чат. В канал ничего не попадёт без твоего нажатия «Опубликовать».'
       });
     }
     if (update.callback_query) {
