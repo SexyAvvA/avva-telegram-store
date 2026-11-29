@@ -51,7 +51,9 @@ export default async function handler(req, res) {
   }
 
   try {
-    requiredEnv();
+    if (!process.env.BOT_TOKEN || !process.env.WEBHOOK_SECRET) {
+      throw new Error("Missing BOT_TOKEN or WEBHOOK_SECRET");
+    }
 
     if (
       req.headers["x-telegram-bot-api-secret-token"] !== process.env.WEBHOOK_SECRET
@@ -60,6 +62,18 @@ export default async function handler(req, res) {
     }
 
     const update = req.body || {};
+
+    // Allow the owner to retrieve their Telegram chat ID before OWNER_CHAT_ID is configured.
+    if (update.message?.text === "/id") {
+      const chatId = String(update.message.chat.id);
+      await telegram("sendMessage", {
+        chat_id: chatId,
+        text: `Твой Chat ID: ${chatId}`
+      });
+      return res.status(200).send("OK");
+    }
+
+    requiredEnv();
     const owner = String(process.env.OWNER_CHAT_ID);
     const channel = process.env.CHANNEL_ID;
 
@@ -67,14 +81,6 @@ export default async function handler(req, res) {
       const message = update.message;
       const chatId = String(message.chat.id);
       const text = message.caption || message.text || "";
-
-      if (message.text === "/id") {
-        await telegram("sendMessage", {
-          chat_id: chatId,
-          text: `Твой Chat ID: ${chatId}`
-        });
-        return res.status(200).send("OK");
-      }
 
       if (chatId !== owner) {
         await telegram("sendMessage", {
