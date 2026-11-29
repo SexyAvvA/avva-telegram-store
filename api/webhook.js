@@ -32,7 +32,51 @@ async function db(path, method = "GET", body) {
   return raw ? JSON.parse(raw) : [];
 }
 
-function requiredEnv() {
+
+function makeAvvaPost(rawText) {
+  const lines = String(rawText || "").split(/\\r?\\n/).map(line => line.trim()).filter(Boolean);
+  const labels = {
+    color: /^(?:цвет|color)\\s*[:—-]/i,
+    fit: /^(?:посадка|фасон|fit)\\s*[:—-]/i,
+    sizes: /^(?:размеры|размер|sizes)\\s*[:—-]/i,
+    material: /^(?:материал|состав|material)\\s*[:—-]/i,
+    price: /^(?:цена|стоимость|price)\\s*[:—-]/i,
+    delivery: /^(?:доставка|delivery)\\s*[:—-]/i
+  };
+  const values = {};
+  const description = [];
+  let title = "";
+  for (const line of lines) {
+    const key = Object.keys(labels).find(name => labels[name].test(line));
+    if (key) {
+      values[key] = line.replace(/^[^:—-]+[:—-]\\s*/, "").trim();
+    } else if (!title && !/^(?:описание|товар)\\s*[:—-]/i.test(line)) {
+      title = line.replace(/^(?:описание|товар)\\s*[:—-]\\s*/i, "").trim();
+    } else {
+      description.push(line);
+    }
+  }
+  const productName = title || "NEW DROP";
+  const detail = description.join(" ");
+  return [
+    "AVvA® — NEW DROP",
+    "",
+    productName.toUpperCase(),
+    detail ? `\\n\\n${detail}` : "",
+    "",
+    `• Цвет: ${values.color || "уточняется"}`,
+    `• Фасон: ${values.fit || "уточняется"}`,
+    `• Размеры: ${values.sizes || "уточняются"}`,
+    `• Материал: ${values.material || "уточняется"}`,
+    `• Цена: ${values.price || "уточняется"}`,
+    values.delivery ? `• Доставка: ${values.delivery}` : "",
+    "",
+    "Заказать: https://t.me/AvvA_store_bot",
+    "",
+    "AVvA — Wear your identity."
+  ].filter(Boolean).join("\\n");
+}
+\nfunction requiredEnv() {
   const names = [
     "BOT_TOKEN",
     "OWNER_CHAT_ID",
@@ -80,7 +124,7 @@ export default async function handler(req, res) {
     if (update.message) {
       const message = update.message;
       const chatId = String(message.chat.id);
-      const text = message.caption || message.text || "";
+      const rawText = message.caption || message.text || "";
 
       if (chatId !== owner) {
         await telegram("sendMessage", {
@@ -99,7 +143,7 @@ export default async function handler(req, res) {
       }
 
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
-      if (!text && !photo) {
+      if (!rawText && !photo) {
         await telegram("sendMessage", {
           chat_id: chatId,
           text: "Отправь текст или фото товара с описанием."
