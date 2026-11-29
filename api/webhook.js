@@ -64,7 +64,7 @@ export default async function handler(req, res) {
     const update = req.body || {};
 
     // Allow the owner to retrieve their Telegram chat ID before OWNER_CHAT_ID is configured.
-    if (update.message?.text === "/id") {
+    if (/^\/id(?:@\w+)?(?:\s|$)/i.test(update.message?.text || "")) {
       const chatId = String(update.message.chat.id);
       await telegram("sendMessage", {
         chat_id: chatId,
