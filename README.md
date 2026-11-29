@@ -14,7 +14,7 @@ A small private Telegram publishing bot for the AvvA channel. It accepts a finis
 
 1. Create a Supabase project.
 2. Open **SQL Editor**.
-3. Run the contents of `supabase/schema.sql`.
+3. Run the contents of the root-level `schema.sql` file in this repository.
 4. In Project Settings → API, copy the Project URL and the `service_role` key. Keep the service-role key private.
 
 ## 2. Deploy to Vercel
