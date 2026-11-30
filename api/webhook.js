@@ -492,6 +492,11 @@ export default async function handler(req, res) {
         await telegram("sendMessage",{chat_id:chatId,text:"AvvA / IDENTITY\n\n"+report.join("\n")});
         return res.status(200).send("OK");
       }
+      if(chatId===owner && message.chat?.type==="private" && message.text==="/channel"){
+        await telegram("sendMessage",{chat_id:chatId,text:"AvvA / CHANNEL\n\nWear your identity.\n\nМужская одежда — Minimal / Streetwear.\nСвободный силуэт. Свой характер.\n\nКоллекции по предзаказу.\nЗаказы: @AvvA_store_bot\nСвязь: @justavva",reply_markup:{inline_keyboard:[[{text:"Открыть канал",url:"https://t.me/streetwearandclassic"}],[{text:"Открыть коллекцию",url:"https://t.me/AvvA_store_bot"}]]}});
+        await telegram("sendMessage",{chat_id:chatId,text:"Это предпросмотр приветственного поста. Баннер и закрепление пока устанавливаются вручную. Публикация только после твоего подтверждения."});
+        return res.status(200).send("OK");
+      }
       const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
       if (statusMatch) {
         const orderNo = statusMatch[1];
