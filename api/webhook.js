@@ -494,7 +494,11 @@ export default async function handler(req, res) {
       }
       if(chatId===owner && message.chat?.type==="private" && message.text==="/channel"){
         await telegram("sendMessage",{chat_id:chatId,text:"AvvA / CHANNEL\n\nWear your identity.\n\nМужская одежда — Minimal / Streetwear.\nСвободный силуэт. Свой характер.\n\nКоллекции по предзаказу.\nЗаказы: @AvvA_store_bot\nСвязь: @justavva",reply_markup:{inline_keyboard:[[{text:"Открыть канал",url:"https://t.me/streetwearandclassic"}],[{text:"Открыть коллекцию",url:"https://t.me/AvvA_store_bot"}]]}});
-        await telegram("sendMessage",{chat_id:chatId,text:"Это предпросмотр приветственного поста. Баннер и закрепление пока устанавливаются вручную. Публикация только после твоего подтверждения."});
+        await telegram("sendMessage",{chat_id:chatId,text:"Это предпросмотр приветственного поста. Отправь фото с подписью /channel_banner для предпросмотра. Публикация только после твоего подтверждения."});
+        return res.status(200).send("OK");
+      }
+      if(chatId===owner && message.chat?.type==="private" && message.caption==="/channel_banner" && message.photo?.length){
+        await telegram("sendPhoto",{chat_id:chatId,photo:message.photo.at(-1).file_id,caption:"AvvA / IDENTITY\n\nWear your identity.\n\nМужская одежда. Minimal / Streetwear.\nКоллекции по предзаказу.\n\nЗаказы: https://t.me/AvvA_store_bot\nСвязь: https://t.me/justavva",reply_markup:{inline_keyboard:[[{text:"Опубликовать и закрепить",callback_data:"brandpin"},{text:"Отмена",callback_data:"brandcancel"}]]}});
         return res.status(200).send("OK");
       }
       const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
@@ -613,6 +617,19 @@ export default async function handler(req, res) {
       const chatId = String(query.message?.chat?.id || "");
 
       const [action, id] = String(query.data || "").split(":");
+      if(action==="brandpin"||action==="brandcancel"){
+        if(chatId!==owner||String(query.from?.id)!==owner||query.message?.chat?.type!=="private"){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Нет доступа"});return res.status(200).send("OK");}
+        await telegram("editMessageReplyMarkup",{chat_id:chatId,message_id:query.message.message_id,reply_markup:{inline_keyboard:[]}});
+        await telegram("answerCallbackQuery",{callback_query_id:query.id});
+        if(action==="brandpin"){
+          try{
+            const sent=await telegram("sendPhoto",{chat_id:process.env.CHANNEL_ID,photo:query.message.photo.at(-1).file_id,caption:query.message.caption,reply_markup:{inline_keyboard:[[{text:"Коллекция AvvA",url:"https://t.me/AvvA_store_bot"}]]}});
+            try{await telegram("pinChatMessage",{chat_id:process.env.CHANNEL_ID,message_id:sent.result.message_id,disable_notification:true});await telegram("sendMessage",{chat_id:chatId,text:"Баннер опубликован и закреплён."});}catch(e){await telegram("sendMessage",{chat_id:chatId,text:"Баннер опубликован, но закрепление не удалось. Не публикуй повторно."});}
+          }catch(e){await telegram("sendMessage",{chat_id:chatId,text:"Публикация не подтверждена. Проверь канал перед повторной попыткой."});}
+        }
+        return res.status(200).send("OK");
+      }
+
 
       if (action === "add" && /^\d+$/.test(id || "")) {
         const found = await db("products?id=eq." + encodeURIComponent(id) + "&status=eq.published&select=id");
