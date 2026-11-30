@@ -1,4 +1,5 @@
 import { guidedCheckout, notifyNext } from "../lib/checkout.js";
+import {adminOrderList,adminOrderCallback,adminQuoteInput} from "../lib/admin-orders.js";
 
 async function showCart(chatId){
           const cartRows = await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&order=id.asc&select=id,product_id,quantity");
@@ -256,6 +257,7 @@ export default async function handler(req, res) {
       if(message.chat.type!=="private"||String(message.from?.id)!==chatId)return res.status(200).send("OK");
       const ownerMenu={"📊 Статистика":"/admin","📦 Заказы":"/orders","👕 Товары":"/products","❌ Отмена":"/cancel","💰 Расчёт прибыли":"/calc","📊 /admin":"/admin","📦 /orders":"/orders","👕 /products":"/products","✖️ /cancel":"/cancel","🧮 /calc":"/calc"};
       if(chatId===owner && message.chat.type==="private" && Object.prototype.hasOwnProperty.call(ownerMenu,message.text)) message.text=ownerMenu[message.text];
+      if(chatId===owner && await adminQuoteInput(db,telegram,owner,message))return res.status(200).send("OK");
       if(chatId===owner && message.chat.type==="private" && await ownerProfitInput(chatId,message)) return res.status(200).send("OK");
       if(chatId===owner && message.chat.type==="private" && ["/preview","👁 Вид клиента"].includes(message.text)){
         const rows=await db("products?select=*&order=id.desc&limit=10");
@@ -353,13 +355,7 @@ export default async function handler(req, res) {
       if(message.text==="/retry_notify"){try{await db("notification_outbox?status=eq.failed","PATCH",{status:"pending",attempts:0,next_attempt_at:new Date().toISOString(),lease_until:null});await notifyNext(db,telegram,owner);await telegram("sendMessage",{chat_id:chatId,text:"Очередь уведомлений проверена. Заказы доступны в /orders."});}catch{await telegram("sendMessage",{chat_id:chatId,text:"Очередь недоступна. Проверь технические логи."});}return res.status(200).send("OK");}
       if (/^\/orders(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
         try{await notifyNext(db,telegram,owner);}catch{console.error("Notification retry deferred");}
-        const orders = await db("orders?order=created_at.desc&limit=10&select=order_number,customer_name,customer_phone,total_uzs,status");
-        if (!Array.isArray(orders) || orders.length === 0) {
-          await telegram("sendMessage", { chat_id: chatId, text: "Заказов пока нет." });
-        } else {
-          const summary = orders.map(o => "№" + o.order_number + " | " + o.customer_name + " | " + o.customer_phone + " | " + Number(o.total_uzs).toLocaleString("ru-RU") + " сум | " + o.status).join("\n");
-          await telegram("sendMessage", { chat_id: chatId, text: "ПОСЛЕДНИЕ ЗАКАЗЫ AVvA\n\n" + summary + "\n\nСтатус: /orderstatus НОМЕР delivered" });
-        }
+        await adminOrderList(db,telegram,owner);
         return res.status(200).send("OK");
       }
 
@@ -579,6 +575,7 @@ export default async function handler(req, res) {
       const chatId = String(query.message?.chat?.id || "");
       if(query.message?.chat?.type!=="private"||String(query.from?.id)!==chatId){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Открой личный чат с ботом."});return res.status(200).send("OK");}
       const [action, id] = String(query.data || "").split(":");
+      if(action==="ao"){await adminOrderCallback(db,telegram,owner,query);return res.status(200).send("OK");}
       if(action==="pc"){
         if(chatId!==owner||String(query.from?.id)!==owner||query.message?.chat?.type!=="private"){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Нет доступа"});return res.status(200).send("OK");}
         const state=String(query.data).split(":")[2]||"";
