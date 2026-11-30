@@ -24,7 +24,8 @@ returns table(order_id bigint,order_no bigint,amount bigint)
 language plpgsql security invoker set search_path = '' as $$
 declare s public.order_sessions%rowtype; st jsonb; item jsonb; p public.products%rowtype; qty integer; total bigint := 0; order_row public.orders%rowtype; k text := p_customer || ':' || p_session::text || ':' || p_nonce;
 begin
-  if p_customer is null or p_customer !~ '^[0-9]{1,20}(pg_catalog.hashtextextended(k,0));
+  if p_customer is null or p_customer !~ '^[0-9]{1,20}$' or p_nonce is null or p_nonce !~ '^[a-f0-9]{16}$' or p_session is null or p_revision is null or p_revision<0 then raise exception 'INVALID_CHECKOUT'; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(k,0));
   select * into order_row from public.orders o where o.checkout_key=k and o.customer_telegram_id=p_customer;
   if found then return query select order_row.id,order_row.order_number,order_row.total_uzs; return; end if;
   select * into s from public.order_sessions x where x.id=p_session and x.customer_telegram_id=p_customer and x.kind='cart' and x.prompt_message_id=-1 for update;
@@ -43,85 +44,6 @@ begin
       perform 1 from public.cart_items c where c.id=(item->>'cartId')::bigint and c.customer_telegram_id=p_customer and c.product_id=p.id and c.quantity=qty for update;
       if not found then raise exception 'CART_CHANGED'; end if;
     end if;
-  end loop;
-  insert into public.orders(customer_telegram_id,customer_name,customer_phone,delivery_address,subtotal_uzs,delivery_fee_uzs,total_uzs,status,payment_status,checkout_key)
-  values(p_customer,st->>'name',st->>'phone',st->>'address',total,0,total,'awaiting_payment','unpaid',k) returning * into order_row;
-  for item in select value from jsonb_array_elements(st->'items') loop
-    select * into p from public.products x where x.id=(item->>'id')::bigint;
-    qty:=(item->>'quantity')::integer;
-    insert into public.order_items(order_id,product_id,product_title,size,color,quantity,unit_price_uzs,line_total_uzs) values(order_row.id,p.id,p.title,item->>'size',item->>'color',qty,p.price_uzs,p.price_uzs*qty);
-    if st->>'mode'='cart' then delete from public.cart_items c where c.id=(item->>'cartId')::bigint and c.customer_telegram_id=p_customer and c.quantity=qty; end if;
-  end loop;
-  insert into public.notification_outbox(order_id,event) values(order_row.id,'new_order');
-  update public.order_sessions x set checkout_state=jsonb_build_object('step','complete','nonce',p_nonce,'rev',p_revision,'orderNo',order_row.order_number) where x.id=s.id;
-  return query select order_row.id,order_row.order_number,order_row.total_uzs;
-end $$;
-revoke all on function public.avva_confirm_checkout(text,bigint,text,integer) from public,anon,authenticated;
-grant execute on function public.avva_confirm_checkout(text,bigint,text,integer) to service_role;
-create or replace function public.avva_claim_notification()
-returns setof public.notification_outbox language sql security invoker set search_path='' as $$
-  update public.notification_outbox n set status='sending',attempts=n.attempts+1,lease_until=now()+interval '2 minutes'
-  where n.id=(select x.id from public.notification_outbox x where (x.status='pending' and x.next_attempt_at<=now()) or (x.status='sending' and x.lease_until<now()) order by x.id limit 1 for update skip locked)
-  returning n.*;
-$$;
-revoke all on function public.avva_claim_notification() from public,anon,authenticated;
-grant execute on function public.avva_claim_notification() to service_role;
- or p_nonce is null or p_nonce !~ '^[a-f0-9]{16}(pg_catalog.hashtextextended(k,0));
-  select * into order_row from public.orders o where o.checkout_key=k and o.customer_telegram_id=p_customer;
-  if found then return query select order_row.id,order_row.order_number,order_row.total_uzs; return; end if;
-  select * into s from public.order_sessions x where x.id=p_session and x.customer_telegram_id=p_customer and x.kind='cart' and x.prompt_message_id=-1 for update;
-  if not found then raise exception 'CHECKOUT_EXPIRED'; end if;
-  st:=s.checkout_state;
-  if st->>'nonce' is distinct from p_nonce or st->>'rev' is distinct from p_revision::text or st->>'step' is distinct from 'review' or s.created_at < now()-interval '24 hours' then raise exception 'CHECKOUT_EXPIRED'; end if;
-  if coalesce(length(st->>'name'),0) not between 2 and 100 or coalesce(st->>'phone','') !~ '^[+0-9 ()-]{7,20}$' or coalesce(length(st->>'address'),0) not between 5 and 500 then raise exception 'INVALID_DETAILS'; end if;
-  if jsonb_typeof(st->'items') is distinct from 'array' or jsonb_array_length(st->'items') not between 1 and 20 then raise exception 'INVALID_ITEMS'; end if;
-  for item in select value from jsonb_array_elements(st->'items') order by (value->>'id')::bigint loop
-    select * into p from public.products x where x.id=(item->>'id')::bigint and x.status='published' for share;
-    qty:=(item->>'quantity')::integer;
-    if not found or p.price_uzs<=0 or p.price_uzs is distinct from (item->>'price')::bigint or qty is null or qty not between 1 and 20 or not coalesce((item->>'size')=any(p.sizes),false) or not coalesce((item->>'color')=any(p.colors),false) then raise exception 'PRODUCT_CHANGED'; end if;
-    if p.stock_by_variant <> '{}'::jsonb and (case when jsonb_typeof(p.stock_by_variant->((item->>'size')||'|'||(item->>'color')))='number' then (p.stock_by_variant->>((item->>'size')||'|'||(item->>'color')))::numeric else 0 end) < qty then raise exception 'PRODUCT_CHANGED'; end if;
-    total:=total+p.price_uzs*qty;
-    if st->>'mode'='cart' and not exists(select 1 from public.cart_items c where c.id=(item->>'cartId')::bigint and c.customer_telegram_id=p_customer and c.product_id=p.id and c.quantity=qty) then raise exception 'CART_CHANGED'; end if;
-  end loop;
-  insert into public.orders(customer_telegram_id,customer_name,customer_phone,delivery_address,subtotal_uzs,delivery_fee_uzs,total_uzs,status,payment_status,checkout_key)
-  values(p_customer,st->>'name',st->>'phone',st->>'address',total,0,total,'awaiting_payment','unpaid',k) returning * into order_row;
-  for item in select value from jsonb_array_elements(st->'items') loop
-    select * into p from public.products x where x.id=(item->>'id')::bigint;
-    qty:=(item->>'quantity')::integer;
-    insert into public.order_items(order_id,product_id,product_title,size,color,quantity,unit_price_uzs,line_total_uzs) values(order_row.id,p.id,p.title,item->>'size',item->>'color',qty,p.price_uzs,p.price_uzs*qty);
-    if st->>'mode'='cart' then delete from public.cart_items c where c.id=(item->>'cartId')::bigint and c.customer_telegram_id=p_customer and c.quantity=qty; end if;
-  end loop;
-  insert into public.notification_outbox(order_id,event) values(order_row.id,'new_order');
-  update public.order_sessions x set checkout_state=jsonb_build_object('step','complete','nonce',p_nonce,'rev',p_revision,'orderNo',order_row.order_number) where x.id=s.id;
-  return query select order_row.id,order_row.order_number,order_row.total_uzs;
-end $$;
-revoke all on function public.avva_confirm_checkout(text,bigint,text,integer) from public,anon,authenticated;
-grant execute on function public.avva_confirm_checkout(text,bigint,text,integer) to service_role;
-create or replace function public.avva_claim_notification()
-returns setof public.notification_outbox language sql security invoker set search_path='' as $$
-  update public.notification_outbox n set status='sending',attempts=n.attempts+1,lease_until=now()+interval '2 minutes'
-  where n.id=(select x.id from public.notification_outbox x where (x.status='pending' and x.next_attempt_at<=now()) or (x.status='sending' and x.lease_until<now()) order by x.id limit 1 for update skip locked)
-  returning n.*;
-$$;
-revoke all on function public.avva_claim_notification() from public,anon,authenticated;
-grant execute on function public.avva_claim_notification() to service_role;
- or p_session is null or p_revision is null or p_revision<0 then raise exception 'INVALID_CHECKOUT'; end if;
-  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(k,0));
-  select * into order_row from public.orders o where o.checkout_key=k and o.customer_telegram_id=p_customer;
-  if found then return query select order_row.id,order_row.order_number,order_row.total_uzs; return; end if;
-  select * into s from public.order_sessions x where x.id=p_session and x.customer_telegram_id=p_customer and x.kind='cart' and x.prompt_message_id=-1 for update;
-  if not found then raise exception 'CHECKOUT_EXPIRED'; end if;
-  st:=s.checkout_state;
-  if st->>'nonce' is distinct from p_nonce or st->>'rev' is distinct from p_revision::text or st->>'step' is distinct from 'review' or s.created_at < now()-interval '24 hours' then raise exception 'CHECKOUT_EXPIRED'; end if;
-  if coalesce(length(st->>'name'),0) not between 2 and 100 or coalesce(st->>'phone','') !~ '^[+0-9 ()-]{7,20}$' or coalesce(length(st->>'address'),0) not between 5 and 500 then raise exception 'INVALID_DETAILS'; end if;
-  if jsonb_typeof(st->'items') is distinct from 'array' or jsonb_array_length(st->'items') not between 1 and 20 then raise exception 'INVALID_ITEMS'; end if;
-  for item in select value from jsonb_array_elements(st->'items') order by (value->>'id')::bigint loop
-    select * into p from public.products x where x.id=(item->>'id')::bigint and x.status='published' for share;
-    qty:=(item->>'quantity')::integer;
-    if not found or p.price_uzs<=0 or p.price_uzs is distinct from (item->>'price')::bigint or qty is null or qty not between 1 and 20 or not coalesce((item->>'size')=any(p.sizes),false) or not coalesce((item->>'color')=any(p.colors),false) then raise exception 'PRODUCT_CHANGED'; end if;
-    if p.stock_by_variant <> '{}'::jsonb and (case when jsonb_typeof(p.stock_by_variant->((item->>'size')||'|'||(item->>'color')))='number' then (p.stock_by_variant->>((item->>'size')||'|'||(item->>'color')))::numeric else 0 end) < qty then raise exception 'PRODUCT_CHANGED'; end if;
-    total:=total+p.price_uzs*qty;
-    if st->>'mode'='cart' and not exists(select 1 from public.cart_items c where c.id=(item->>'cartId')::bigint and c.customer_telegram_id=p_customer and c.product_id=p.id and c.quantity=qty) then raise exception 'CART_CHANGED'; end if;
   end loop;
   insert into public.orders(customer_telegram_id,customer_name,customer_phone,delivery_address,subtotal_uzs,delivery_fee_uzs,total_uzs,status,payment_status,checkout_key)
   values(p_customer,st->>'name',st->>'phone',st->>'address',total,0,total,'awaiting_payment','unpaid',k) returning * into order_row;
