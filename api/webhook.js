@@ -189,7 +189,7 @@ export default async function handler(req, res) {
           await telegram("sendMessage", {
             chat_id: chatId,
             text: "AVvA / THE WARDROBE\n\nMinimal. Street. Identity.\nМужская одежда по предзаказу.\nВыбери свой следующий образ.",
-            reply_markup: { keyboard: [[{text:"/catalog"},{text:"/cart"}],[{text:"/orders"}]], resize_keyboard:true, is_persistent:true }
+            reply_markup: { keyboard: [[{text:"Витрина AvvA",web_app:{url:"https://avva-telegram-store.vercel.app"}}],[{text:"/catalog"},{text:"/cart"}],[{text:"/orders"}]], resize_keyboard:true, is_persistent:true }
           });
           return res.status(200).send("OK");
         }
@@ -348,7 +348,15 @@ export default async function handler(req, res) {
             await telegram("sendMessage", { chat_id: chatId, text: "Этот товар больше недоступен. Открой /catalog, чтобы выбрать другой." });
             return res.status(200).send("OK");
           }
+          if ((product.sizes || []).length && !(product.sizes || []).some(v => String(v).trim().toLowerCase() === size.trim().toLowerCase()) || (product.colors || []).length && !(product.colors || []).some(v => String(v).trim().toLowerCase() === color.trim().toLowerCase())) {
+            await telegram("sendMessage", {chat_id:chatId,text:"Выбери доступный размер и цвет: "+(product.sizes||[]).join(" / ")+"; "+(product.colors||[]).join(" / ")+". Ответь повторно на исходное сообщение оформления заказа."});
+            return res.status(200).send("OK");
+          }
           const unitPrice = Number(product.price_uzs) || 0;
+          if (!Number.isSafeInteger(unitPrice) || unitPrice <= 0) {
+            await telegram("sendMessage",{chat_id:chatId,text:"Цена уточняется. Свяжись с менеджером: https://t.me/justavva"});
+            return res.status(200).send("OK");
+          }
           const total = unitPrice * quantity;
           const savedOrder = await db("orders", "POST", [{
             customer_telegram_id: chatId,
@@ -450,7 +458,7 @@ export default async function handler(req, res) {
       if (message.text === '/start' || message.text === '/help') {
         await telegram('sendMessage', {
           chat_id: chatId,
-          text: 'AvvA Studio готов к работе.\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
+          text: 'AvvA — управление магазином.\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
         });
         return res.status(200).send('OK');
       }
@@ -487,7 +495,7 @@ export default async function handler(req, res) {
         const combinedDetails = [previousCaption, rawText].filter(Boolean).join('\n');
         const formatted = makeAvvaPost(combinedDetails);
         await db(`drafts?id=eq.${encodeURIComponent(pendingDraft.id)}&status=eq.draft`, 'PATCH', { text: formatted });
-        const previewText = `ПРЕДПРОСМОТР AVVA STUDIO\n\n${formatted}\n\nОпубликовать?`;
+        const previewText = `ПРЕДПРОСМОТР AVvA\n\n${formatted}\n\nОпубликовать?`;
         const keyboard = { inline_keyboard: [[
           { text: 'Опубликовать', callback_data: `publish:${pendingDraft.id}` },
           { text: 'Отклонить', callback_data: `reject:${pendingDraft.id}` }
