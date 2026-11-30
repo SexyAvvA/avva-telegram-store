@@ -166,6 +166,7 @@ export default async function handler(req, res) {
     if (update.message) {
       const message = update.message;
       const chatId = String(message.chat.id);
+      if(chatId===owner && message.chat.type==="private" && ["📊 /admin","📦 /orders","👕 /products","✖️ /cancel","🧮 /calc"].includes(message.text)) message.text=message.text.slice(message.text.indexOf("/"));
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
@@ -432,7 +433,7 @@ export default async function handler(req, res) {
           db("drafts?status=eq.draft&select=id")
         ]);
         const paid = orders.filter(o=>o.payment_status==="paid" && o.status!=="cancelled").reduce((n,o)=>n+Number(o.total_uzs||0),0);
-        await telegram("sendMessage",{chat_id:chatId,text:"AVvA / CONTROL\n\nТоваров в каталоге: "+products.filter(p=>p.status==="published").length+"\nЧерновиков: "+drafts.length+"\nЗаказов: "+orders.length+"\nСумма заказов с отметкой об оплате: "+paid.toLocaleString("ru-RU")+" сум\n\nОтправь фото для новой публикации.",reply_markup:{keyboard:[[{text:"/admin"},{text:"/orders"}],[{text:"/products"},{text:"/cancel"}],[{text:"/calc"}]],resize_keyboard:true}});
+        await telegram("sendMessage",{chat_id:chatId,text:"AVvA / CONTROL\n\nТоваров в каталоге: "+products.filter(p=>p.status==="published").length+"\nЧерновиков: "+drafts.length+"\nЗаказов: "+orders.length+"\nСумма заказов с отметкой об оплате: "+paid.toLocaleString("ru-RU")+" сум\n\nОтправь фото для новой публикации.",reply_markup:{keyboard:[[{text:"📊 /admin"},{text:"📦 /orders"}],[{text:"👕 /products"},{text:"✖️ /cancel"}],[{text:"🧮 /calc"}]],resize_keyboard:true,is_persistent:true}});
         return res.status(200).send("OK");
       }
       if (message.text === "/products") {
@@ -541,7 +542,8 @@ export default async function handler(req, res) {
       if (message.text === '/start' || message.text === '/help') {
         await telegram('sendMessage', {
           chat_id: chatId,
-          text: 'AvvA — управление магазином.\n\nПанель владельца: /admin\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
+          text: '✦ AvvA — управление магазином.\n\nПанель владельца: /admin\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.',
+          reply_markup:{keyboard:[[{text:"📊 /admin"},{text:"📦 /orders"}],[{text:"👕 /products"},{text:"✖️ /cancel"}],[{text:"🧮 /calc"}]],resize_keyboard:true,is_persistent:true}
         });
         return res.status(200).send('OK');
       }
