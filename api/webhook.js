@@ -418,6 +418,27 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
+      if (message.text === "/admin") {
+        const [products,orders,drafts] = await Promise.all([
+          db("products?select=id,status,price_uzs"),
+          db("orders?select=id,status,total_uzs,payment_status"),
+          db("drafts?status=eq.draft&select=id")
+        ]);
+        const paid = orders.filter(o=>o.payment_status==="paid" && o.status!=="cancelled").reduce((n,o)=>n+Number(o.total_uzs||0),0);
+        await telegram("sendMessage",{chat_id:chatId,text:"AVvA / CONTROL\n\nТоваров в каталоге: "+products.filter(p=>p.status==="published").length+"\nЧерновиков: "+drafts.length+"\nЗаказов: "+orders.length+"\nСумма заказов с отметкой об оплате: "+paid.toLocaleString("ru-RU")+" сум\n\nОтправь фото для новой публикации.",reply_markup:{keyboard:[[{text:"/admin"},{text:"/orders"}],[{text:"/products"},{text:"/cancel"}]],resize_keyboard:true}});
+        return res.status(200).send("OK");
+      }
+      if (message.text === "/products") {
+        const products=await db("products?select=id,title,status,price_uzs&order=id.desc&limit=30");
+        await telegram("sendMessage",{chat_id:chatId,text:products.length?products.map(p=>"#"+p.id+" · "+p.title+" · "+p.price_uzs+" сум · "+p.status).join("\n").slice(0,3900):"Товаров пока нет."});
+        return res.status(200).send("OK");
+      }
+      if (message.text === "/cancel") {
+        await db("drafts?owner_chat_id=eq."+encodeURIComponent(owner)+"&status=eq.draft&text=like."+encodeURIComponent("__AWAITING_PRODUCT_DETAILS__%"),"PATCH",{status:"rejected"});
+        await telegram("sendMessage",{chat_id:chatId,text:"Незавершённый ввод товара отменён. Можно отправить новое фото."});
+        return res.status(200).send("OK");
+      }
+
       const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
       if (statusMatch) {
         const orderNo = statusMatch[1];
@@ -458,7 +479,7 @@ export default async function handler(req, res) {
       if (message.text === '/start' || message.text === '/help') {
         await telegram('sendMessage', {
           chat_id: chatId,
-          text: 'AvvA — управление магазином.\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
+          text: 'AvvA — управление магазином.\n\nПанель владельца: /admin\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.'
         });
         return res.status(200).send('OK');
       }
