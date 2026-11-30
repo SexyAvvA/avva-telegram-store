@@ -53,7 +53,7 @@ export async function telegram(method, data) {
   });
   const result = await response.json();
   if (!response.ok || !result.ok) {
-    const error=new Error("Telegram request failed");error.status=result.error_code||response.status;error.retryAfter=result.parameters?.retry_after||0;throw error;
+    const error=new Error("Telegram request failed");error.status=result.error_code||response.status;error.retryAfter=result.parameters?.retry_after||0;error.notModified=result.error_code===400&&String(result.description||"").includes("message is not modified");throw error;
   }
   return result;
 }
