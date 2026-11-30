@@ -105,7 +105,7 @@ async function sendCustomerCard(chatId,product,preview=false){
   const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const variants=v=>Array.isArray(v)?v.join(" · "):String(v||"");
   const copy=({1796000000001:"Выразительный объём и свободный силуэт. Основа многослойных образов.",1796000000002:"Чистые линии и расслабленная посадка. Легко сочетать с повседневным гардеробом.",1796000000003:"Винтажная эстетика для расслабленных городских образов."})[product.id]||String(product.description||"").split("Предзаказ:")[0].trim();
-  const caption="<b>"+esc(product.title.toLocaleUpperCase("ru-RU"))+"</b>\n\n"+esc(copy.slice(0,250))+"\n\n🎨 Цвет — "+esc(variants(product.colors)||"уточняется")+"\n📐 Размеры — "+esc(variants(product.sizes)||"уточняются")+"\n💰 Цена — <b>"+Number(product.price_uzs).toLocaleString("ru-RU")+" сум</b>\n💳 Оплата только картой\n\n<i>𝐀𝐯𝐯𝐀 — Dress Beyond Perception.</i>"+(preview?"\n\n<i>Предпросмотр · фото для примера</i>":"");
+  const caption="<b>"+esc(product.title.toLocaleUpperCase("ru-RU"))+"</b>\n\n"+esc(copy.slice(0,250))+"\n\n🎨 Цвет — "+esc(variants(product.colors)||"уточняется")+"\n📐 Размеры — "+esc(variants(product.sizes)||"уточняются")+"\n💰 Цена — <b>"+Number(product.price_uzs).toLocaleString("ru-RU")+" сум</b>\n💳 Оплата только картой\n\n<i>　　　　𝐀𝐯𝐯𝐀\n　Dress Beyond Perception.</i>"+(preview?"\n\n<i>Предпросмотр · фото для примера</i>":"");
   const keyboard={inline_keyboard:[[{text:"🛍 Добавить в корзину",callback_data:preview?"previewnoop:0":"add:"+product.id}],[{text:"✨ Оформить предзаказ",callback_data:preview?"previewnoop:0":"order:"+product.id}]]};
   if(product.photo_file_id){
     try{await telegram("sendPhoto",{chat_id:chatId,photo:product.photo_file_id,caption,parse_mode:"HTML",reply_markup:keyboard});return;}catch(e){console.error("Product photo unavailable",product.id);}
@@ -193,7 +193,7 @@ function makeAvvaPost(rawText) {
     values.delivery ? "• Доставка: " + values.delivery : "",
     "", "Заказать: https://t.me/AvvA_store_bot",
     "Вопросы и связь: https://t.me/justavva", "",
-    "𝐀𝐯𝐯𝐀 — Dress Beyond Perception."
+    "　　　　𝐀𝐯𝐯𝐀\n　Dress Beyond Perception."
   ].filter(Boolean).join("\n");
 }
 
@@ -369,7 +369,7 @@ export default async function handler(req, res) {
         if (message.text === "/start" || message.text === "/help") {
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "AvvA / IDENTITY\n\nWear your identity.\nОдежда, которая продолжает твой характер.\n\nОткрой коллекцию и найди свой силуэт.",
+            text: "　　　　𝐀𝐯𝐯𝐀\n　Dress Beyond Perception.\n\nОдежда, которая продолжает твой характер.\n\nОткрой коллекцию и найди свой силуэт.",
             reply_markup: { keyboard: [[{text:"🛍 Каталог коллекций",web_app:{url:"https://avva-telegram-store.vercel.app"}}],[{text:"✨ Новинки"},{text:"🏷 Предложения"}],[{text:"📦 Мои заказы"},{text:"🤍 Избранное",web_app:{url:"https://avva-telegram-store.vercel.app/?view=favorites"}}],[{text:"📏 Размерная сетка"},{text:"💬 Поддержка"}],[{text:"🛒 Корзина"}]], resize_keyboard:true, is_persistent:true }
           });
           return res.status(200).send("OK");
@@ -590,7 +590,7 @@ export default async function handler(req, res) {
         const valid=products.filter(p=>!/^\s*\//.test(p.title||""));
         await telegram("sendMessage",{chat_id:chatId,text:"👕 AvvA — Коллекция\n\nМоделей: "+valid.length+"\nВыбери карточку для просмотра."});
         for(const p of valid.slice(0,10)){
-          const caption="AvvA / COLLECTION\n\n"+p.title+"\n\n🏷 "+(Number(p.price_uzs)>0?Number(p.price_uzs).toLocaleString("ru-RU")+" сум":"Цена уточняется")+"\n📏 Размеры: "+((p.sizes||[]).join(" / ")||"уточняются")+"\n🎨 Цвета: "+((p.colors||[]).join(" / ")||"уточняются")+"\n"+(p.status==="published"?"🟢 В каталоге":"📝 Черновик")+"\n\n"+(p.photo_file_id?"":"📷 Фото ещё не добавлено.\n")+"𝐀𝐯𝐯𝐀 — Dress Beyond Perception.";
+          const caption="AvvA / COLLECTION\n\n"+p.title+"\n\n🏷 "+(Number(p.price_uzs)>0?Number(p.price_uzs).toLocaleString("ru-RU")+" сум":"Цена уточняется")+"\n📏 Размеры: "+((p.sizes||[]).join(" / ")||"уточняются")+"\n🎨 Цвета: "+((p.colors||[]).join(" / ")||"уточняются")+"\n"+(p.status==="published"?"🟢 В каталоге":"📝 Черновик")+"\n\n"+(p.photo_file_id?"":"📷 Фото ещё не добавлено.\n")+"　　　　𝐀𝐯𝐯𝐀\n　Dress Beyond Perception.";
           const reply_markup={inline_keyboard:[[{text:"📷 Добавить фото",callback_data:"ownerphoto:"+p.id}]]};
           if(p.photo_file_id) await telegram("sendPhoto",{chat_id:chatId,photo:p.photo_file_id,caption:caption.slice(0,1024),reply_markup});
           else await telegram("sendMessage",{chat_id:chatId,text:caption,reply_markup});
