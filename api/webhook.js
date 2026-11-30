@@ -885,7 +885,8 @@ export default async function handler(req, res) {
         if(!session?.id) throw new Error("Could not create checkout session");
         const sizes = Array.isArray(product.sizes)&&product.sizes.length?product.sizes:["Уточнить у менеджера"];
         const colors = Array.isArray(product.colors)&&product.colors.length?product.colors:["Уточнить у менеджера"];
-        await telegram("sendMessage",{chat_id:chatId,text:"🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\n<b>"+product.title+"</b>\n"+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n\n<b>Шаг 1 из 3 · Выбери размер</b>",parse_mode:"HTML",reply_markup:{inline_keyboard:sizes.map((v,n)=>[{text:String(v),callback_data:"size:"+session.id+":"+n}]).concat([[{text:"✕ Отменить",callback_data:"cancelcheckout:"+session.id}]])}});
+        const sizeMessage=await telegram("sendMessage",{chat_id:chatId,text:"🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\n<b>"+product.title+"</b>\n"+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n\n<b>Шаг 1 из 3 · Выбери размер</b>",parse_mode:"HTML",reply_markup:{inline_keyboard:sizes.map((v,n)=>[{text:String(v),callback_data:"size:"+session.id+":"+n}]).concat([[{text:"✕ Отменить",callback_data:"cancelcheckout:"+session.id}]])}});
+        await db("order_sessions?id=eq."+session.id,"PATCH",{prompt_message_id:sizeMessage.result.message_id});
         await telegram("answerCallbackQuery",{callback_query_id:query.id}); return res.status(200).send("OK");
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
