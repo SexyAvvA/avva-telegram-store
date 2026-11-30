@@ -132,11 +132,41 @@ function requiredEnv() {
 }
 
 
+const profitNames=["🛍 Закупка","✈️ Доставка","🧾 Другие расходы","🏷 Цена продажи"];
+const profitKeyboard={keyboard:[[...profitNames.slice(0,2).map(text=>({text}))],[...profitNames.slice(2).map(text=>({text}))],[{text:"📊 Рассчитать прибыль"}],[{text:"🔄 Сбросить"},{text:"🔙 Отмена"}]],resize_keyboard:true,is_persistent:true};
+const mainKeyboard={keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true};
 async function profitMenu(chatId, values=[null,null,null,null]) {
- const names=["🛍 Закупка","✈️ Доставка","🧾 Другие расходы","🏷 Цена продажи"];
  const fmt=n=>n===null?"не указано":n.toLocaleString("ru-RU")+" сум";
- const state=values.map(n=>n===null?"-":n).join(",");
- await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n"+names.map((n,i)=>n+": "+fmt(values[i])).join("\n")+"\n\nВыбери сумму для изменения.",reply_markup:{inline_keyboard:[[0,1].map(i=>({text:names[i],callback_data:"pc:"+i+":"+state})),[2,3].map(i=>({text:names[i],callback_data:"pc:"+i+":"+state})),[{text:"📊 Рассчитать прибыль",callback_data:"pc:4:"+state}],[{text:"🔄 Сбросить",callback_data:"pc:5"},{text:"🔙 Назад",callback_data:"pc:6"}]]}});
+ await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n"+profitNames.map((n,i)=>n+": "+fmt(values[i])).join("\n")+"\n\nВыбери параметр в нижнем меню.",reply_markup:profitKeyboard});
+}
+async function ownerProfitInput(chatId,message){
+ const path="owner_calculator?chat_id=eq."+encodeURIComponent(chatId);
+ const t=message.text||"";
+ if(t==="/calc"){
+   const existing=await db(path);
+   if(existing.length)await db(path,"PATCH",{vals:[null,null,null,null],field:null});
+   else await db("owner_calculator","POST",{chat_id:chatId,vals:[null,null,null,null],field:null});
+   await profitMenu(chatId);return true;
+ }
+ const rows=await db(path);const session=rows[0];if(!session)return false;
+ if(["🔙 Отмена","❌ Отмена","/cancel","/start","/help","/admin"].includes(t)){
+   await db(path,"DELETE");await telegram("sendMessage",{chat_id:chatId,text:"🏠 Главное меню AvvA",reply_markup:mainKeyboard});return true;
+ }
+ const vals=session.vals;
+ const field=profitNames.indexOf(t);
+ if(field>=0){await db(path,"PATCH",{field});await telegram("sendMessage",{chat_id:chatId,text:profitNames[field]+"\n\nВведи сумму в сумах.",reply_markup:profitKeyboard});return true;}
+ if(t==="🔄 Сбросить"){await db(path,"PATCH",{vals:[null,null,null,null],field:null});await profitMenu(chatId);return true;}
+ if(t==="📊 Рассчитать прибыль"){
+   if(vals.some(x=>x===null)||vals[3]<=0){await telegram("sendMessage",{chat_id:chatId,text:"Заполни все четыре суммы. Цена продажи должна быть больше нуля.",reply_markup:profitKeyboard});return true;}
+   const total=vals[0]+vals[1]+vals[2],profit=vals[3]-total,fmt=x=>x.toLocaleString("ru-RU")+" сум";
+   await telegram("sendMessage",{chat_id:chatId,text:"📊 Итог расчёта\n\n🧾 Себестоимость: "+fmt(total)+"\n🏷 Цена продажи: "+fmt(vals[3])+"\n💰 Прибыль: "+fmt(profit)+"\n📈 Маржа: "+(profit/vals[3]*100).toFixed(1)+"%",reply_markup:profitKeyboard});return true;
+ }
+ if(session.field!==null){
+   const raw=t.replace(/\s/g,""),v=Number(raw);
+   if(!/^\d{1,9}$/.test(raw)||(session.field===3&&v===0)){await telegram("sendMessage",{chat_id:chatId,text:"Введи корректную сумму цифрами.",reply_markup:profitKeyboard});return true;}
+   vals[session.field]=v;await db(path,"PATCH",{vals,field:null});await profitMenu(chatId,vals);return true;
+ }
+ await telegram("sendMessage",{chat_id:chatId,text:"Выбери параметр в нижнем меню или нажми «Отмена».",reply_markup:profitKeyboard});return true;
 }
 
 export default async function handler(req, res) {
@@ -176,6 +206,7 @@ export default async function handler(req, res) {
       const chatId = String(message.chat.id);
       const ownerMenu={"📊 Статистика":"/admin","📦 Заказы":"/orders","👕 Товары":"/products","❌ Отмена":"/cancel","💰 Расчёт прибыли":"/calc","📊 /admin":"/admin","📦 /orders":"/orders","👕 /products":"/products","✖️ /cancel":"/cancel","🧮 /calc":"/calc"};
       if(chatId===owner && message.chat.type==="private" && Object.prototype.hasOwnProperty.call(ownerMenu,message.text)) message.text=ownerMenu[message.text];
+      if(chatId===owner && message.chat.type==="private" && await ownerProfitInput(chatId,message)) return res.status(200).send("OK");
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
