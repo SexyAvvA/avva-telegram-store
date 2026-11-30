@@ -202,9 +202,9 @@ export default async function handler(req, res) {
         }
 
         if (/^\/catalog(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
-          const products = await db("products?status=eq.published&order=created_at.desc&limit=20&select=id,title,price_uzs");
+          const products = await db("products?status=eq.published&price_uzs=gt.0&order=created_at.desc&limit=20&select=id,title,price_uzs");
           if (!Array.isArray(products) || products.length === 0) {
-            await telegram("sendMessage", { chat_id: chatId, text: "Каталог пока пуст. Новые товары скоро появятся." });
+            await telegram("sendMessage", { chat_id: chatId, text: "AvvA / COLLECTION\n\nПервая коллекция готовится к запуску. Следи за новинками в нашем канале.", reply_markup:{inline_keyboard:[[{text:"Канал AvvA",url:"https://t.me/streetwearandclassic"}],[{text:"Связаться с нами",url:"https://t.me/justavva"}]]} });
           } else {
             const keyboard = products.map(product => [{
               text: product.title.slice(0, 55) + " — " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум",
@@ -212,7 +212,7 @@ export default async function handler(req, res) {
             }]);
             await telegram("sendMessage", {
               chat_id: chatId,
-              text: "AVvA STORE — КАТАЛОГ\n\nВыбери товар:",
+              text: "AvvA / COLLECTION\n\nВыбери модель, чтобы посмотреть характеристики и оформить предзаказ.",
               reply_markup: { inline_keyboard: keyboard }
             });
           }
