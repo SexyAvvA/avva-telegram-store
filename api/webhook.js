@@ -845,7 +845,7 @@ export default async function handler(req, res) {
           const prompt="🛍 <b>ПОСЛЕДНИЙ ШАГ</b>\n\n"+p.title+"\nРазмер: "+session.selected_size+"\nЦвет: "+session.selected_color+"\nКоличество: "+qty+"\nСумма товара: "+(Number(p.price_uzs)*qty).toLocaleString("ru-RU")+" сум\n\nОтправь одним сообщением:\n👤 Имя и фамилия: ...\n📱 Телефон: ...\n📍 Адрес доставки: ...";
           const sent=await telegram("sendMessage",{chat_id:chatId,text:prompt,parse_mode:"HTML",reply_markup:{force_reply:true,selective:true}});
           await db("order_sessions?id=eq."+id,"PATCH",{prompt_message_id:sent.result.message_id});
-          await telegram("sendMessage",{chat_id:chatId,text:"",reply_markup:{inline_keyboard:[[{text:"✕ Отменить оформление",callback_data:"cancelcheckout:"+id}]]}});
+          await telegram("sendMessage",{chat_id:chatId,text:"Управление заказом:",reply_markup:{inline_keyboard:[[{text:"✕ Отменить оформление",callback_data:"cancelcheckout:"+id}]]}});
         }
         await telegram("answerCallbackQuery",{callback_query_id:query.id});return res.status(200).send("OK");
       }
