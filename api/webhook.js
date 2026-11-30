@@ -546,6 +546,13 @@ export default async function handler(req, res) {
         return res.status(200).send('OK');
       }
 
+      if (/^\s*\//.test(rawText)) {
+        const cmd=rawText.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+        const help={"/channel_banner":"Прикрепи фото баннера и напиши /channel_banner в подписи к этому фото, не отдельным сообщением.","/setprice":"Формат: /setprice ID ЦЕНА. Например: /setprice 2 250000.","/avatar":"Прикрепи фото с подписью /avatar.","/avatar_bot":"Прикрепи фото с подписью /avatar_bot.","/avatar_channel":"Прикрепи фото с подписью /avatar_channel."};
+        await telegram("sendMessage",{chat_id:chatId,text:help[cmd]||"Неизвестная команда или неверный формат. Открой /admin. Черновик не изменён."});
+        return res.status(200).send("OK");
+      }
+
       if (!rawText && !photo) {
         await telegram('sendMessage', { chat_id: chatId, text: 'Отправь фото товара или готовое описание текстом.' });
         return res.status(200).send('OK');
