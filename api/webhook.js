@@ -169,6 +169,21 @@ export default async function handler(req, res) {
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
+      const deepLink = (message.text || "").match(/^\/start(?:@\w+)?\s+product_(\d+)$/);
+      if (deepLink) {
+        const rows = await db("products?id=eq."+encodeURIComponent(deepLink[1])+"&status=eq.published&select=*");
+        const p = rows[0];
+        if (!p) {
+          await telegram("sendMessage",{chat_id:chatId,text:"Товар недоступен. Открой /catalog."});
+        } else {
+          const caption = p.title+"\n\n"+Number(p.price_uzs).toLocaleString("ru-RU")+" сум\nРазмеры: "+((p.sizes||[]).join(" / ")||"уточняются")+"\nЦвет: "+((p.colors||[]).join(" / ")||"уточняется");
+          const reply_markup={inline_keyboard:[[{text:"В корзину",callback_data:"add:"+p.id},{text:"Заказать",callback_data:"order:"+p.id}]]};
+          if(p.photo_file_id) await telegram("sendPhoto",{chat_id:chatId,photo:p.photo_file_id,caption:caption.slice(0,1024),reply_markup});
+          else await telegram("sendMessage",{chat_id:chatId,text:caption,reply_markup});
+        }
+        return res.status(200).send("OK");
+      }
+
       if (chatId !== owner) {
         if (message.text === "/start" || message.text === "/help") {
           await telegram("sendMessage", {
