@@ -210,6 +210,12 @@ export default async function handler(req, res) {
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
+      const photoTarget=(message.reply_to_message?.text||"").match(/AVVA_PHOTO:(\d+)$/);
+      if(chatId===owner && message.chat.type==="private" && photo && photoTarget && message.reply_to_message?.from?.is_bot){
+        const updated=await db("products?id=eq."+photoTarget[1],"PATCH",{photo_file_id:photo});
+        await telegram("sendMessage",{chat_id:chatId,text:updated.length?"✅ Фото товара обновлено. Открой «Товары».":"Товар не найден."});
+        return res.status(200).send("OK");
+      }
       const deepLink = (message.text || "").match(/^\/start(?:@\w+)?\s+product_(\d+)$/);
       if (deepLink) {
         const rows = await db("products?id=eq."+encodeURIComponent(deepLink[1])+"&status=eq.published&select=*");
@@ -477,10 +483,15 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
       if (message.text === "/products") {
-        const products=await db("products?select=id,title,status,price_uzs&order=id.desc&limit=30");
+        const products=await db("products?select=*&order=id.desc&limit=30");
         const valid=products.filter(p=>!/^\s*\//.test(p.title||""));
-        const fmt=p=>Number(p.price_uzs||0).toLocaleString("ru-RU")+" сум";
-        await telegram("sendMessage",{chat_id:chatId,text:"👕 Товары AvvA\n\n"+(valid.length?valid.map(p=>"• "+p.title+"\n🏷 "+(Number(p.price_uzs)>0?fmt(p):"Цена не указана")+" · "+(p.status==="published"?"В каталоге":"Черновик")+" · №"+p.id).join("\n\n").slice(0,3500):"Пока нет добавленных товаров.\n\n📸 Отправь фотографию одежды, чтобы создать первую карточку.")});
+        await telegram("sendMessage",{chat_id:chatId,text:"👕 AvvA — Коллекция\n\nМоделей: "+valid.length+"\nВыбери карточку для просмотра."});
+        for(const p of valid.slice(0,10)){
+          const caption="AvvA / COLLECTION\n\n"+p.title+"\n\n🏷 "+(Number(p.price_uzs)>0?Number(p.price_uzs).toLocaleString("ru-RU")+" сум":"Цена уточняется")+"\n📏 Размеры: "+((p.sizes||[]).join(" / ")||"уточняются")+"\n🎨 Цвета: "+((p.colors||[]).join(" / ")||"уточняются")+"\n"+(p.status==="published"?"🟢 В каталоге":"📝 Черновик")+"\n\n"+(p.photo_file_id?"":"📷 Фото ещё не добавлено.\n")+"AVvA — Wear your identity.";
+          const reply_markup={inline_keyboard:[[{text:"📷 Добавить фото",callback_data:"ownerphoto:"+p.id}]]};
+          if(p.photo_file_id) await telegram("sendPhoto",{chat_id:chatId,photo:p.photo_file_id,caption:caption.slice(0,1024),reply_markup});
+          else await telegram("sendMessage",{chat_id:chatId,text:caption,reply_markup});
+        }
         return res.status(200).send("OK");
       }
       if (message.text === "/cancel") {
@@ -745,6 +756,11 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
+      if(action==="ownerphoto" && chatId===owner && /^\d+$/.test(id||"")){
+        await telegram("sendMessage",{chat_id:chatId,text:"📷 Ответь на это сообщение оригинальной фотографией товара.\nAVVA_PHOTO:"+id,reply_markup:{force_reply:true}});
+        await telegram("answerCallbackQuery",{callback_query_id:query.id});
+        return res.status(200).send("OK");
+      }
       if (action === "product" && /^\d+$/.test(id || "")) {
         const rows = await db("products?id=eq." + encodeURIComponent(id) + "&status=eq.published&select=*");
         const product = Array.isArray(rows) ? rows[0] : null;
