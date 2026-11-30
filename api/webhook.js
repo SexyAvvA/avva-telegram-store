@@ -185,11 +185,18 @@ export default async function handler(req, res) {
       }
 
       if (chatId !== owner) {
+        const menuMap={"✧ Новинки":"/catalog","▣ Корзина":"/cart","◇ Заказы":"/orders"};
+        if(menuMap[message.text]) message.text=menuMap[message.text];
+        if(["% Акции","↔ Размеры","○ Помощь"].includes(message.text)){
+          const copy={"% Акции":"AvvA / OFFERS\n\nПодтверждённых акций пока нет.","↔ Размеры":"AvvA / FIT\n\nРазмеры зависят от модели. Напиши нам, чтобы подобрать посадку: https://t.me/justavva","○ Помощь":"AvvA / CARE\n\nВопросы о товаре, предзаказе и доставке: https://t.me/justavva"};
+          await telegram("sendMessage",{chat_id:chatId,text:copy[message.text]});
+          return res.status(200).send("OK");
+        }
         if (message.text === "/start" || message.text === "/help") {
           await telegram("sendMessage", {
             chat_id: chatId,
             text: "AvvA / IDENTITY\n\nWear your identity.\nОдежда, которая продолжает твой характер.\n\nОткрой коллекцию и найди свой силуэт.",
-            reply_markup: { keyboard: [[{text:"Витрина AvvA",web_app:{url:"https://avva-telegram-store.vercel.app"}}],[{text:"/catalog"},{text:"/cart"}],[{text:"/orders"}]], resize_keyboard:true, is_persistent:true }
+            reply_markup: { keyboard: [[{text:"▱ Каталог",web_app:{url:"https://avva-telegram-store.vercel.app"}}],[{text:"✧ Новинки"},{text:"% Акции"}],[{text:"◇ Заказы"},{text:"♡ Избранное",web_app:{url:"https://avva-telegram-store.vercel.app/?view=favorites"}}],[{text:"↔ Размеры"},{text:"○ Помощь"}],[{text:"▣ Корзина"}]], resize_keyboard:true, is_persistent:true }
           });
           return res.status(200).send("OK");
         }
