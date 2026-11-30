@@ -131,6 +131,14 @@ function requiredEnv() {
   if (missing.length) throw new Error(`Missing environment variables: ${missing.join(", ")}`);
 }
 
+
+async function profitMenu(chatId, values=[null,null,null,null]) {
+ const names=["🛍 Закупка","✈️ Доставка","🧾 Другие расходы","🏷 Цена продажи"];
+ const fmt=n=>n===null?"не указано":n.toLocaleString("ru-RU")+" сум";
+ const state=values.map(n=>n===null?"-":n).join(",");
+ await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n"+names.map((n,i)=>n+": "+fmt(values[i])).join("\n")+"\n\nВыбери сумму для изменения.",reply_markup:{inline_keyboard:[[0,1].map(i=>({text:names[i],callback_data:"pc:"+i+":"+state})),[2,3].map(i=>({text:names[i],callback_data:"pc:"+i+":"+state})),[{text:"📊 Рассчитать прибыль",callback_data:"pc:4:"+state}],[{text:"🔄 Сбросить",callback_data:"pc:5"},{text:"🔙 Назад",callback_data:"pc:6"}]]}});
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(200).send("AvvA bot is running");
@@ -450,6 +458,16 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
+      const profitReply=(message.reply_to_message?.text||"").match(/AVVA_CALC:([0-3]):((?:-|\d{1,9})(?:,(?:-|\d{1,9})){3})$/);
+      if(chatId===owner && message.chat.type==="private" && message.reply_to_message?.from?.is_bot && profitReply && !rawText.startsWith("/")){
+        const v=Number(rawText.replace(/\s/g,""));
+        if(!/^\d+$/.test(rawText.replace(/\s/g,""))||!Number.isSafeInteger(v)||v>999999999||(+profitReply[1]===3&&v===0)){
+          await telegram("sendMessage",{chat_id:chatId,text:"Укажи целую сумму от 0 до 999 999 999 сум (цена продажи больше нуля). Ответь на исходный запрос."});
+        }else{
+          const values=profitReply[2].split(",").map(x=>x==="-"?null:Number(x));values[+profitReply[1]]=v;await profitMenu(chatId,values);
+        }
+        return res.status(200).send("OK");
+      }
       const calc = (message.text||"").match(/^\/calc\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/);
       if(calc){
         const [cost,shipping,other,price]=calc.slice(1).map(Number);
@@ -459,7 +477,7 @@ export default async function handler(req, res) {
         await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n🛍 Закупка: "+fmt(cost)+"\nДоставка: "+fmt(shipping)+"\nПрочие расходы: "+fmt(other)+"\n🧾 Себестоимость: "+fmt(total)+"\nЦена: "+fmt(price)+"\n💰 Расчётная прибыль: "+fmt(price-total)+"\n📈 Маржа: "+((price-total)/price*100).toFixed(1)+"%\n\nНалоги и комиссии учитывай в прочих расходах."});
         return res.status(200).send("OK");
       }
-      if(message.text==="/calc"){await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли\n\nУкажи четыре суммы в сумах:\n1. Закупка\n2. Доставка\n3. Другие расходы\n4. Цена продажи\n\nПример: /calc 100000 30000 10000 220000\n\nЯ покажу себестоимость, прибыль и маржу."});return res.status(200).send("OK");}
+      if(message.text==="/calc"){await profitMenu(chatId);return res.status(200).send("OK");}
       const hide=(message.text||"").match(/^\/hide\s+(\d+)$/);
       if(hide){
         const rows=await db("products?id=eq."+hide[1]+"&status=eq.published","PATCH",{status:"draft"});
@@ -629,6 +647,21 @@ export default async function handler(req, res) {
       const chatId = String(query.message?.chat?.id || "");
 
       const [action, id] = String(query.data || "").split(":");
+      if(action==="pc"){
+        if(chatId!==owner||String(query.from?.id)!==owner||query.message?.chat?.type!=="private"){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Нет доступа"});return res.status(200).send("OK");}
+        const state=String(query.data).split(":")[2]||"";
+        const n=Number(id);
+        if(n===5){await telegram("answerCallbackQuery",{callback_query_id:query.id});await profitMenu(chatId);}
+        else if(n===6){await telegram("answerCallbackQuery",{callback_query_id:query.id});await telegram("sendMessage",{chat_id:chatId,text:"AvvA — Главное меню",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}});}
+        else if(/^(?:-|\d{1,9})(?:,(?:-|\d{1,9})){3}$/.test(state)&&/^[0-4]$/.test(id)){
+          const values=state.split(",").map(x=>x==="-"?null:Number(x));
+          if(n===4&&(values.some(x=>x===null)||values[3]<=0)){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Заполни все четыре суммы",show_alert:true});return res.status(200).send("OK");}
+          await telegram("answerCallbackQuery",{callback_query_id:query.id});
+          if(n<4){await telegram("sendMessage",{chat_id:chatId,text:"Введи сумму в сумах: "+["Закупка","Доставка","Другие расходы","Цена продажи"][n]+"\n\nAVVA_CALC:"+n+":"+state,reply_markup:{force_reply:true,input_field_placeholder:"Например, 100000"}});}
+          else {const total=values[0]+values[1]+values[2],profit=values[3]-total;const fmt=x=>x.toLocaleString("ru-RU")+" сум";await telegram("sendMessage",{chat_id:chatId,text:"📊 Итог расчёта\n\n🧾 Себестоимость: "+fmt(total)+"\n🏷 Цена продажи: "+fmt(values[3])+"\n💰 Прибыль: "+fmt(profit)+"\n📈 Маржа: "+(profit/values[3]*100).toFixed(1)+"%"});await profitMenu(chatId,values);}
+        }else await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Открой калькулятор заново"});
+        return res.status(200).send("OK");
+      }
       if(action==="brandpin"||action==="brandcancel"){
         if(chatId!==owner||String(query.from?.id)!==owner||query.message?.chat?.type!=="private"){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Нет доступа"});return res.status(200).send("OK");}
         await telegram("editMessageReplyMarkup",{chat_id:chatId,message_id:query.message.message_id,reply_markup:{inline_keyboard:[]}});
