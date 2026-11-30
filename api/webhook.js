@@ -645,7 +645,6 @@ export default async function handler(req, res) {
       if(action==="pay"){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Оплата только после подтверждения наличия и доставки менеджером.",show_alert:true});return res.status(200).send("OK");}
       if((action==="checkout"||action==="gc")&&chatId!==owner){await telegram("answerCallbackQuery",{callback_query_id:query.id});await guidedCheckout({db,telegram,showCart},chatId,owner,null,query);return res.status(200).send("OK");}
       if(["size","color","qty","cancelcheckout"].includes(action)){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Старое оформление. Открой товар заново.",show_alert:true});return res.status(200).send("OK");}
-      }
       if(action==="ownerphoto" && chatId===owner && /^\d+$/.test(id||"")){
         await telegram("sendMessage",{chat_id:chatId,text:"📷 Ответь на это сообщение оригинальной фотографией товара.\nAVVA_PHOTO:"+id,reply_markup:{force_reply:true}});
         await telegram("answerCallbackQuery",{callback_query_id:query.id});
