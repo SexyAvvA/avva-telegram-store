@@ -188,7 +188,7 @@ export default async function handler(req, res) {
         if (message.text === "/start" || message.text === "/help") {
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "AVvA / THE WARDROBE\n\nMinimal. Street. Identity.\nМужская одежда по предзаказу.\nВыбери свой следующий образ.",
+            text: "AvvA / IDENTITY\n\nWear your identity.\nОдежда, которая продолжает твой характер.\n\nОткрой коллекцию и найди свой силуэт.",
             reply_markup: { keyboard: [[{text:"Витрина AvvA",web_app:{url:"https://avva-telegram-store.vercel.app"}}],[{text:"/catalog"},{text:"/cart"}],[{text:"/orders"}]], resize_keyboard:true, is_persistent:true }
           });
           return res.status(200).send("OK");
@@ -470,6 +470,19 @@ export default async function handler(req, res) {
           }
           await telegram("sendMessage",{chat_id:chatId,text:results.join("\n")});
         }
+        return res.status(200).send("OK");
+      }
+      if(chatId===owner && message.chat?.type==="private" && message.text==="/style"){
+        const changes=[
+          ["Описание бота","setMyDescription",{description:"AvvA — Wear your identity. Мужская одежда в эстетике Minimal / Street. Открой коллекцию, выбери свой силуэт и оформи предзаказ."}],
+          ["Краткое описание","setMyShortDescription",{short_description:"AvvA / Wear your identity. Мужская одежда · Предзаказ · Узбекистан."}],
+          ["Описание канала","setChatDescription",{chat_id:process.env.CHANNEL_ID,description:"AvvA — Wear your identity.\nМужская одежда. Minimal / Street.\nПредзаказ · Узбекистан\nSTORE — @AvvA_store_bot\nCONTACT — @justavva"}],
+          ["Меню покупателей","setMyCommands",{commands:[{command:"start",description:"Главное меню"},{command:"catalog",description:"Коллекция AvvA"},{command:"cart",description:"Корзина"},{command:"orders",description:"Мои заказы"}]}],
+          ["Меню владельца","setMyCommands",{scope:{type:"chat",chat_id:Number(owner)},commands:[{command:"admin",description:"Панель управления"},{command:"products",description:"Ассортимент"},{command:"orders",description:"Заказы"},{command:"calc",description:"Себестоимость и маржа"},{command:"cancel",description:"Отменить ввод"},{command:"branding",description:"Аватарки"},{command:"style",description:"Обновить оформление"}]}]
+        ];
+        const report=[];
+        for(const [label,method,data] of changes){try{await telegram(method,data);report.push("✓ "+label);}catch(e){report.push("Не обновлено: "+label);}}
+        await telegram("sendMessage",{chat_id:chatId,text:"AvvA / IDENTITY\n\n"+report.join("\n")});
         return res.status(200).send("OK");
       }
       const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
