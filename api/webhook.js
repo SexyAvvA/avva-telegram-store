@@ -1,3 +1,13 @@
+async function sendCustomerCard(chatId,product,preview=false){
+        const caption = "AvvA / COLLECTION\n\n"+product.title+"\n\n"+(product.description||"").split("Предзаказ:")[0].trim()+(preview?"\n\n🧪 Демонстрация · фото для примера":"")+"\n\n🎨 Цвет: "+((product.colors||[]).join(" / ")||"уточняется")+"\n📏 Размеры: "+((product.sizes||[]).join(" / ")||"уточняются")+"\n🧵 Состав: "+(product.material||"уточняется")+"\n\n🏷 "+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n📦 Предзаказ\n\nAVvA — Wear your identity.";
+        const keyboard = preview ? {inline_keyboard:[[{text:"🛒 В корзину · тест",callback_data:"previewnoop:0"}],[{text:"📦 Оформить заказ · тест",callback_data:"previewnoop:0"}]]} : { inline_keyboard: [[{ text: "🛒 В корзину", callback_data: "add:" + product.id }], [{ text: "📦 Оформить заказ", callback_data: "order:" + product.id }]] };
+        if (product.photo_file_id) {
+          await telegram("sendPhoto", { chat_id: chatId, photo: product.photo_file_id, caption: caption.slice(0, 1024), reply_markup: keyboard });
+        } else {
+          await telegram("sendMessage", { chat_id: chatId, text: caption.slice(0, 4000), reply_markup: keyboard });
+        }
+
+}
 const TG = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
 
 async function telegram(method, data) {
@@ -134,7 +144,7 @@ function requiredEnv() {
 
 const profitNames=["🛍 Закупка","✈️ Доставка","🧾 Другие расходы","🏷 Цена продажи"];
 const profitKeyboard={keyboard:[[...profitNames.slice(0,2).map(text=>({text}))],[...profitNames.slice(2).map(text=>({text}))],[{text:"📊 Рассчитать прибыль"}],[{text:"🔄 Сбросить"},{text:"🔙 Отмена"}]],resize_keyboard:true,is_persistent:true};
-const mainKeyboard={keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true};
+const mainKeyboard={keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"},{text:"👁 Вид клиента"}]],resize_keyboard:true,is_persistent:true};
 async function profitMenu(chatId, values=[null,null,null,null]) {
  const fmt=n=>n===null?"не указано":n.toLocaleString("ru-RU")+" сум";
  await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n"+profitNames.map((n,i)=>n+": "+fmt(values[i])).join("\n")+"\n\nВыбери параметр в нижнем меню.",reply_markup:profitKeyboard});
@@ -207,6 +217,11 @@ export default async function handler(req, res) {
       const ownerMenu={"📊 Статистика":"/admin","📦 Заказы":"/orders","👕 Товары":"/products","❌ Отмена":"/cancel","💰 Расчёт прибыли":"/calc","📊 /admin":"/admin","📦 /orders":"/orders","👕 /products":"/products","✖️ /cancel":"/cancel","🧮 /calc":"/calc"};
       if(chatId===owner && message.chat.type==="private" && Object.prototype.hasOwnProperty.call(ownerMenu,message.text)) message.text=ownerMenu[message.text];
       if(chatId===owner && message.chat.type==="private" && await ownerProfitInput(chatId,message)) return res.status(200).send("OK");
+      if(chatId===owner && message.chat.type==="private" && ["/preview","👁 Вид клиента"].includes(message.text)){
+        const rows=await db("products?select=*&order=id.desc&limit=10");
+        for(const p of rows.filter(p=>!/^\s*\//.test(p.title||""))) await sendCustomerCard(chatId,p,true);
+        return res.status(200).send("OK");
+      }
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
@@ -479,7 +494,7 @@ export default async function handler(req, res) {
           db("drafts?status=eq.draft&select=id")
         ]);
         const paid = orders.filter(o=>o.payment_status==="paid" && o.status!=="cancelled").reduce((n,o)=>n+Number(o.total_uzs||0),0);
-        await telegram("sendMessage",{chat_id:chatId,text:"📊 AvvA — Статистика магазина\n\n👕 Товаров в каталоге: "+products.filter(p=>p.status==="published").length+"\n📝 Черновиков: "+drafts.length+"\n📦 Заказов: "+orders.length+"\n💳 Оплаченные заказы: "+paid.toLocaleString("ru-RU")+" сум\n\n📸 Отправь фото, чтобы добавить товар.",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}});
+        await telegram("sendMessage",{chat_id:chatId,text:"📊 AvvA — Статистика магазина\n\n👕 Товаров в каталоге: "+products.filter(p=>p.status==="published").length+"\n📝 Черновиков: "+drafts.length+"\n📦 Заказов: "+orders.length+"\n💳 Оплаченные заказы: "+paid.toLocaleString("ru-RU")+" сум\n\n📸 Отправь фото, чтобы добавить товар.",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"},{text:"👁 Вид клиента"}]],resize_keyboard:true,is_persistent:true}});
         return res.status(200).send("OK");
       }
       if (message.text === "/products") {
@@ -606,7 +621,7 @@ export default async function handler(req, res) {
         await telegram('sendMessage', {
           chat_id: chatId,
           text: '✦ AvvA — управление магазином.\n\nПанель владельца: /admin\n\nОтправь фото товара — я задам вопросы о товаре, соберу описание и пришлю предпросмотр. Также можно отправить готовое описание текстом.',
-          reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}
+          reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"},{text:"👁 Вид клиента"}]],resize_keyboard:true,is_persistent:true}
         });
         return res.status(200).send('OK');
       }
@@ -694,7 +709,7 @@ export default async function handler(req, res) {
         const state=String(query.data).split(":")[2]||"";
         const n=Number(id);
         if(n===5){await telegram("answerCallbackQuery",{callback_query_id:query.id});await profitMenu(chatId);}
-        else if(n===6){await telegram("answerCallbackQuery",{callback_query_id:query.id});await telegram("sendMessage",{chat_id:chatId,text:"AvvA — Главное меню",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}});}
+        else if(n===6){await telegram("answerCallbackQuery",{callback_query_id:query.id});await telegram("sendMessage",{chat_id:chatId,text:"AvvA — Главное меню",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"},{text:"👁 Вид клиента"}]],resize_keyboard:true,is_persistent:true}});}
         else if(/^(?:-|\d{1,9})(?:,(?:-|\d{1,9})){3}$/.test(state)&&/^[0-4]$/.test(id)){
           const values=state.split(",").map(x=>x==="-"?null:Number(x));
           if(n===4&&(values.some(x=>x===null)||values[3]<=0)){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Заполни все четыре суммы",show_alert:true});return res.status(200).send("OK");}
@@ -761,6 +776,7 @@ export default async function handler(req, res) {
         await telegram("answerCallbackQuery",{callback_query_id:query.id});
         return res.status(200).send("OK");
       }
+      if(action==="previewnoop" && chatId===owner){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Демонстрация: заказ не создаётся."});return res.status(200).send("OK");}
       if (action === "product" && /^\d+$/.test(id || "")) {
         const rows = await db("products?id=eq." + encodeURIComponent(id) + "&status=eq.published&select=*");
         const product = Array.isArray(rows) ? rows[0] : null;
@@ -768,13 +784,7 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
           return res.status(200).send("OK");
         }
-        const caption = "AvvA / COLLECTION\n\n"+product.title+"\n\n"+(product.description||"")+"\n\n🎨 Цвет: "+((product.colors||[]).join(" / ")||"уточняется")+"\n📏 Размеры: "+((product.sizes||[]).join(" / ")||"уточняются")+"\n🧵 Состав: "+(product.material||"уточняется")+"\n\n🏷 "+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n📦 Предзаказ\n\nAVvA — Wear your identity.";
-        const keyboard = { inline_keyboard: [[{ text: "🛒 В корзину", callback_data: "add:" + product.id }], [{ text: "📦 Оформить заказ", callback_data: "order:" + product.id }]] };
-        if (product.photo_file_id) {
-          await telegram("sendPhoto", { chat_id: chatId, photo: product.photo_file_id, caption: caption.slice(0, 1024), reply_markup: keyboard });
-        } else {
-          await telegram("sendMessage", { chat_id: chatId, text: caption.slice(0, 4000), reply_markup: keyboard });
-        }
+        await sendCustomerCard(chatId,product);
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
       }
