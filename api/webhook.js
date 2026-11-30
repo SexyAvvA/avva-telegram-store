@@ -46,6 +46,7 @@ const TG = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
 async function telegram(method, data) {
   const response = await fetch(`${TG}/${method}`, {
     method: "POST",
+    signal: AbortSignal.timeout(5000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
   });
@@ -60,6 +61,7 @@ async function db(path, method = "GET", body) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const response = await fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, {
     method,
+    signal: AbortSignal.timeout(5000),
     headers: {
       apikey: key,
       Authorization: `Bearer ${key}`,
@@ -213,6 +215,10 @@ async function ownerProfitInput(chatId,message){
 }
 
 export default async function handler(req, res) {
+  if(req.method==="GET" && process.env.CRON_SECRET && req.headers.authorization==="Bearer "+process.env.CRON_SECRET){
+    try{requiredEnv();const start=Date.now();let processed=0;while(processed<5&&Date.now()-start<15000){if(!await notifyNext(db,telegram,String(process.env.OWNER_CHAT_ID)))break;processed++;}return res.status(200).json({processed});}
+    catch{console.error("Notification cron failed");return res.status(500).send("Retry failed");}
+  }
   if (req.method !== "POST") {
     return res.status(200).send("AvvA bot is running");
   }
@@ -344,7 +350,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      if(message.text==="/retry_notify"){try{await notifyNext(db,telegram,owner);await telegram("sendMessage",{chat_id:chatId,text:"Очередь уведомлений проверена. Заказы доступны в /orders."});}catch{await telegram("sendMessage",{chat_id:chatId,text:"Очередь недоступна. Проверь технические логи."});}return res.status(200).send("OK");}
+      if(message.text==="/retry_notify"){try{await db("notification_outbox?status=eq.failed","PATCH",{status:"pending",attempts:0,next_attempt_at:new Date().toISOString(),lease_until:null});await notifyNext(db,telegram,owner);await telegram("sendMessage",{chat_id:chatId,text:"Очередь уведомлений проверена. Заказы доступны в /orders."});}catch{await telegram("sendMessage",{chat_id:chatId,text:"Очередь недоступна. Проверь технические логи."});}return res.status(200).send("OK");}
       if (/^\/orders(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
         try{await notifyNext(db,telegram,owner);}catch{console.error("Notification retry deferred");}
         const orders = await db("orders?order=created_at.desc&limit=10&select=order_number,customer_name,customer_phone,total_uzs,status");
