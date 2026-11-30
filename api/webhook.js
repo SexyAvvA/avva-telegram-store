@@ -768,8 +768,8 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
           return res.status(200).send("OK");
         }
-        const caption = product.title + "\n\n" + (product.description || "") + "\n\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум";
-        const keyboard = { inline_keyboard: [[{ text: "В корзину", callback_data: "add:" + product.id }, { text: "Заказать сейчас", callback_data: "order:" + product.id }]] };
+        const caption = "AvvA / COLLECTION\n\n"+product.title+"\n\n"+(product.description||"")+"\n\n🎨 Цвет: "+((product.colors||[]).join(" / ")||"уточняется")+"\n📏 Размеры: "+((product.sizes||[]).join(" / ")||"уточняются")+"\n🧵 Состав: "+(product.material||"уточняется")+"\n\n🏷 "+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n📦 Предзаказ\n\nAVvA — Wear your identity.";
+        const keyboard = { inline_keyboard: [[{ text: "🛒 В корзину", callback_data: "add:" + product.id }], [{ text: "📦 Оформить заказ", callback_data: "order:" + product.id }]] };
         if (product.photo_file_id) {
           await telegram("sendPhoto", { chat_id: chatId, photo: product.photo_file_id, caption: caption.slice(0, 1024), reply_markup: keyboard });
         } else {
