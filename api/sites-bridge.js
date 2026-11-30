@@ -15,7 +15,7 @@ export default async function handler(req, res) {
     const [products, orders, notifications, webhook] = await Promise.all([
       db('products?select=id,title,price_uzs,sizes,colors,stock_by_variant,status&order=id.desc&limit=100'),
       db('orders?select=id,order_number,subtotal_uzs,delivery_fee_uzs,delivery_confirmed_at,total_uzs,status,payment_status,updated_at&order=id.desc&limit=50'),
-      db('notification_outbox?select=order_id,status,attempts,last_error_code&event=eq.order_created&order=id.desc&limit=50'),
+      db('notification_outbox?select=order_id,status,attempts,last_error_code&event=eq.new_order&order=id.desc&limit=50'),
       telegram('getWebhookInfo', {}).then(({ result }) => {
         let route = null;
         try { const u = new URL(result.url); route = u.origin + u.pathname; } catch {}
