@@ -811,13 +811,20 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Корзина пуста." });
           return res.status(200).send("OK");
         }
-        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\nПочти готово! Отправь одним сообщением данные для доставки:\n\n👤 Имя и фамилия: ...\n📱 Телефон: +998 ...\n📍 Адрес доставки: ...\n📝 Пожелания к размерам и цветам: ...\n\nПример:\nИмя и фамилия: Али Алиев\nТелефон: +998 90 123 45 67\nАдрес: Ташкент, Мирзо-Улугбекский район\nПожелания: чёрная футболка, размер L";
+        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\nЗаполни данные для доставки одним сообщением, ответив на это сообщение:\n\n👤 Имя и фамилия: ...\n📱 Телефон: ...\n📍 Адрес доставки: ...\n📝 Пожелания к размерам и цветам (необязательно): ...";
         const sent = await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
         await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:sent.result.message_id,kind:"cart"}]);
+        await telegram("sendMessage",{chat_id:chatId,text:"Если передумал, можно отменить оформление:",reply_markup:{inline_keyboard:[[{text:"✕ Отменить оформление",callback_data:"cancelcheckout:"+sent.result.message_id}]]}});
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
       }
 
+      if(action==="cancelcheckout" && /^\\d+$/.test(id||"")){
+        await db("order_sessions?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&prompt_message_id=eq."+encodeURIComponent(id),"DELETE");
+        await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Оформление отменено."});
+        await telegram("sendMessage",{chat_id:chatId,text:"Оформление отменено. Товары остались в корзине."});
+        return res.status(200).send("OK");
+      }
       if(action==="ownerphoto" && chatId===owner && /^\d+$/.test(id||"")){
         await telegram("sendMessage",{chat_id:chatId,text:"📷 Ответь на это сообщение оригинальной фотографией товара.\nAVVA_PHOTO:"+id,reply_markup:{force_reply:true}});
         await telegram("answerCallbackQuery",{callback_query_id:query.id});
@@ -843,9 +850,10 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
           return res.status(200).send("OK");
         }
-        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\n<b>" + product.title + "</b>\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум\n\nРазмеры: " + ((product.sizes || []).join(", ") || "уточним") + "\nЦвета: " + ((product.colors || []).join(", ") || "уточним") + "\n\nЗаполни одним сообщением:\n👤 Имя и фамилия: ...\n📱 Телефон: +998 ...\n📍 Адрес доставки: ...\n📐 Размер: ...\n🎨 Цвет: ...\n🔢 Количество: 1";
+        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\n<b>" + product.title + "</b>\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум\n\n📐 Размеры: " + ((product.sizes || []).join(", ") || "уточним") + "\n🎨 Цвета: " + ((product.colors || []).join(", ") || "уточним") + "\n\nОтветь на это сообщение и заполни данные:\n👤 Имя и фамилия: ...\n📱 Телефон: ...\n📍 Адрес доставки: ...\n📐 Размер: ...\n🎨 Цвет: ...\n🔢 Количество: 1";
         const sent = await telegram("sendMessage", { chat_id: chatId, text: prompt, parse_mode:"HTML", reply_markup: { force_reply: true, selective: true } });
         await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:sent.result.message_id,kind:"product",product_id:product.id}]);
+        await telegram("sendMessage",{chat_id:chatId,text:"Можно отменить оформление в любой момент:",reply_markup:{inline_keyboard:[[{text:"✕ Отменить оформление",callback_data:"cancelcheckout:"+sent.result.message_id}]]}});
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
       }
