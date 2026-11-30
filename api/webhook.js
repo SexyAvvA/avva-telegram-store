@@ -1,3 +1,33 @@
+async function showCart(chatId){
+          const cartRows = await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&order=id.asc&select=id,product_id,quantity");
+          if (!Array.isArray(cartRows) || cartRows.length === 0) {
+            await telegram("sendMessage", { chat_id: chatId, text: "Корзина пуста. Выбери товары: /catalog" });
+          } else {
+            let total = 0;
+            const keyboard = [];
+            const lines = [];
+            for (const item of cartRows) {
+              const found = await db("products?id=eq." + encodeURIComponent(item.product_id) + "&status=eq.published&select=id,title,price_uzs");
+              const product = Array.isArray(found) ? found[0] : null;
+              if (!product) continue;
+              const lineTotal = Number(product.price_uzs) * Number(item.quantity);
+              total += lineTotal;
+              lines.push(product.title + " × " + item.quantity + " — " + lineTotal.toLocaleString("ru-RU") + " сум");
+              keyboard.push([{text:"➖",callback_data:"cartminus:"+item.id},{text:product.title.slice(0,24)+" × "+item.quantity,callback_data:"cartshow:0"},{text:"➕",callback_data:"cartplus:"+item.id},{text:"🗑",callback_data:"remove:"+item.id}]);
+            }
+            if (lines.length === 0) {
+              await telegram("sendMessage", { chat_id: chatId, text: "В корзине нет доступных товаров. Открой /catalog." });
+            } else {
+              keyboard.push([{ text: "💳 Перейти к оформлению", callback_data: "checkout:0" }]);
+              await telegram("sendMessage", {
+                chat_id: chatId,
+                text: "🛍 ТВОЯ КОРЗИНА\n\n" + lines.join("\n") + "\n\n💰 Итого без доставки: " + total.toLocaleString("ru-RU") + " сум",
+                reply_markup: { inline_keyboard: keyboard }
+              });
+            }
+          }
+
+}
 async function sendCustomerCard(chatId,product,preview=false){
   const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const variants=v=>Array.isArray(v)?v.join(" · "):String(v||"");
@@ -283,33 +313,7 @@ export default async function handler(req, res) {
         }
 
         if (/^\/cart(?:@\w+)?(?:\s|$)/i.test(message.text || "")) {
-          const cartRows = await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&order=id.asc&select=id,product_id,quantity");
-          if (!Array.isArray(cartRows) || cartRows.length === 0) {
-            await telegram("sendMessage", { chat_id: chatId, text: "Корзина пуста. Выбери товары: /catalog" });
-          } else {
-            let total = 0;
-            const keyboard = [];
-            const lines = [];
-            for (const item of cartRows) {
-              const found = await db("products?id=eq." + encodeURIComponent(item.product_id) + "&status=eq.published&select=id,title,price_uzs");
-              const product = Array.isArray(found) ? found[0] : null;
-              if (!product) continue;
-              const lineTotal = Number(product.price_uzs) * Number(item.quantity);
-              total += lineTotal;
-              lines.push(product.title + " × " + item.quantity + " — " + lineTotal.toLocaleString("ru-RU") + " сум");
-              keyboard.push([{ text: "Удалить: " + product.title.slice(0, 35), callback_data: "remove:" + item.id }]);
-            }
-            if (lines.length === 0) {
-              await telegram("sendMessage", { chat_id: chatId, text: "В корзине нет доступных товаров. Открой /catalog." });
-            } else {
-              keyboard.push([{ text: "Оформить заказ", callback_data: "checkout:0" }]);
-              await telegram("sendMessage", {
-                chat_id: chatId,
-                text: "ТВОЯ КОРЗИНА AVvA\n\n" + lines.join("\n") + "\n\nИтого без доставки: " + total.toLocaleString("ru-RU") + " сум",
-                reply_markup: { inline_keyboard: keyboard }
-              });
-            }
-          }
+          await showCart(chatId);
           return res.status(200).send("OK");
         }
 
@@ -749,14 +753,28 @@ export default async function handler(req, res) {
           await db("cart_items", "POST", [{ customer_telegram_id: chatId, product_id: product.id, quantity: 1 }]);
         }
         await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Добавлено в корзину" });
-        await telegram("sendMessage", { chat_id: chatId, text: "Товар добавлен. Корзина: /cart" });
+        await telegram("sendMessage", { chat_id: chatId, text: "✓ Товар добавлен в корзину.", reply_markup:{inline_keyboard:[[{text:"🛒 Открыть корзину",callback_data:"cartshow:0"}]]} });
         return res.status(200).send("OK");
       }
 
+      if (["cartminus","cartplus","cartshow"].includes(action)) {
+        if(action!=="cartshow" && /^\d+$/.test(id||"")){
+          const path="cart_items?id=eq."+encodeURIComponent(id)+"&customer_telegram_id=eq."+encodeURIComponent(chatId);
+          const rows=await db(path);
+          if(rows[0]){
+            const qty=Number(rows[0].quantity)+(action==="cartplus"?1:-1);
+            if(qty<=0)await db(path,"DELETE");
+            else await db(path,"PATCH",{quantity:Math.min(20,qty),updated_at:new Date().toISOString()});
+          }
+        }
+        await telegram("answerCallbackQuery",{callback_query_id:query.id});
+        await showCart(chatId);
+        return res.status(200).send("OK");
+      }
       if (action === "remove" && /^\d+$/.test(id || "")) {
         await db("cart_items?id=eq." + encodeURIComponent(id) + "&customer_telegram_id=eq." + encodeURIComponent(chatId), "DELETE");
         await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Удалено из корзины" });
-        await telegram("sendMessage", { chat_id: chatId, text: "Корзина обновлена. Открой /cart." });
+        await showCart(chatId);
         return res.status(200).send("OK");
       }
 
