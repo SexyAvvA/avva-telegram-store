@@ -44,7 +44,7 @@ async function sendCustomerCard(chatId,product,preview=false){
 }
 const TG = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
 
-async function telegram(method, data) {
+export async function telegram(method, data) {
   const response = await fetch(`${TG}/${method}`, {
     method: "POST",
     signal: AbortSignal.timeout(5000),
@@ -58,7 +58,7 @@ async function telegram(method, data) {
   return result;
 }
 
-async function db(path, method = "GET", body) {
+export async function db(path, method = "GET", body) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const response = await fetch(`${process.env.SUPABASE_URL}/rest/v1/${path}`, {
     method,
@@ -452,24 +452,8 @@ export default async function handler(req, res) {
         await telegram("sendPhoto",{chat_id:chatId,photo:message.photo.at(-1).file_id,caption:"AvvA / IDENTITY\n\nWear your identity.\n\nМужская одежда. Minimal / Streetwear.\nКоллекции по предзаказу.\n\nЗаказы: https://t.me/AvvA_store_bot\nСвязь: https://t.me/justavva",reply_markup:{inline_keyboard:[[{text:"Опубликовать и закрепить",callback_data:"brandpin"},{text:"Отмена",callback_data:"brandcancel"}]]}});
         return res.status(200).send("OK");
       }
-      const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
-      if (statusMatch) {
-        const orderNo = statusMatch[1];
-        const status = statusMatch[2].toLowerCase();
-        const found = await db("orders?order_number=eq." + encodeURIComponent(orderNo) + "&select=id,customer_telegram_id,order_number");
-        const order = Array.isArray(found) ? found[0] : null;
-        if (!order) {
-          await telegram("sendMessage", { chat_id: chatId, text: "Заказ с таким номером не найден." });
-        } else {
-          const patch = { status, updated_at: new Date().toISOString() };
-          if (status === "paid") patch.payment_status = "paid";
-          if (status === "refunded") patch.payment_status = "refunded";
-          if (status === "payment_failed") patch.payment_status = "failed";
-          await db("orders?id=eq." + encodeURIComponent(order.id), "PATCH", patch);
-          const labels = { awaiting_payment: "Ожидает подтверждения", paid: "Оплачен", processing: "В обработке", shipped: "Отправлен", delivered: "Доставлен", cancelled: "Отменён", refunded: "Возврат", payment_failed: "Ошибка оплаты" };
-          await telegram("sendMessage", { chat_id: order.customer_telegram_id, text: "Статус твоего заказа AVvA №" + order.order_number + ": " + labels[status] + "." });
-          await telegram("sendMessage", { chat_id: chatId, text: "Статус заказа №" + order.order_number + " обновлён." });
-        }
+      if (/^\/orderstatus\b/i.test(message.text || "")) {
+        await adminOrderList(db, telegram, owner);
         return res.status(200).send("OK");
       }
 
