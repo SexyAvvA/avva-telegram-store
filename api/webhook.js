@@ -400,7 +400,7 @@ export default async function handler(req, res) {
           const orderNo = order.order_number || order.id;
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + product.title + "\nКоличество: " + quantity + "\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\nДоставка: согласуем отдельно.\n\nМенеджер свяжется с тобой для подтверждения заказа и оплаты."
+            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + product.title + "\nКоличество: " + quantity + "\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\n📦 Доставка: согласуем отдельно.\n\nМенеджер свяжется с тобой для подтверждения заказа и оплаты."
           });
           await telegram("sendMessage", {
             chat_id: owner,
@@ -434,12 +434,14 @@ export default async function handler(req, res) {
           db("drafts?status=eq.draft&select=id")
         ]);
         const paid = orders.filter(o=>o.payment_status==="paid" && o.status!=="cancelled").reduce((n,o)=>n+Number(o.total_uzs||0),0);
-        await telegram("sendMessage",{chat_id:chatId,text:"AVvA / CONTROL\n\nТоваров в каталоге: "+products.filter(p=>p.status==="published").length+"\nЧерновиков: "+drafts.length+"\nЗаказов: "+orders.length+"\nСумма заказов с отметкой об оплате: "+paid.toLocaleString("ru-RU")+" сум\n\nОтправь фото для новой публикации.",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}});
+        await telegram("sendMessage",{chat_id:chatId,text:"📊 AvvA — Статистика магазина\n\n👕 Товаров в каталоге: "+products.filter(p=>p.status==="published").length+"\n📝 Черновиков: "+drafts.length+"\n📦 Заказов: "+orders.length+"\n💳 Оплаченные заказы: "+paid.toLocaleString("ru-RU")+" сум\n\n📸 Отправь фото, чтобы добавить товар.",reply_markup:{keyboard:[[{text:"📊 Статистика"},{text:"📦 Заказы"}],[{text:"👕 Товары"},{text:"❌ Отмена"}],[{text:"💰 Расчёт прибыли"}]],resize_keyboard:true,is_persistent:true}});
         return res.status(200).send("OK");
       }
       if (message.text === "/products") {
         const products=await db("products?select=id,title,status,price_uzs&order=id.desc&limit=30");
-        await telegram("sendMessage",{chat_id:chatId,text:products.length?products.map(p=>"#"+p.id+" · "+p.title+" · "+p.price_uzs+" сум · "+p.status).join("\n").slice(0,3900):"Товаров пока нет."});
+        const valid=products.filter(p=>!/^\s*\//.test(p.title||""));
+        const fmt=p=>Number(p.price_uzs||0).toLocaleString("ru-RU")+" сум";
+        await telegram("sendMessage",{chat_id:chatId,text:"👕 Товары AvvA\n\n"+(valid.length?valid.map(p=>"• "+p.title+"\n🏷 "+(Number(p.price_uzs)>0?fmt(p):"Цена не указана")+" · "+(p.status==="published"?"В каталоге":"Черновик")+" · №"+p.id).join("\n\n").slice(0,3500):"Пока нет добавленных товаров.\n\n📸 Отправь фотографию одежды, чтобы создать первую карточку.")});
         return res.status(200).send("OK");
       }
       if (message.text === "/cancel") {
@@ -454,10 +456,10 @@ export default async function handler(req, res) {
         const total=cost+shipping+other;
         if(!Number.isSafeInteger(total)||!Number.isSafeInteger(price)||price<=0){await telegram("sendMessage",{chat_id:chatId,text:"Укажи корректные суммы в сумах."});return res.status(200).send("OK");}
         const fmt=n=>n.toLocaleString("ru-RU")+" сум";
-        await telegram("sendMessage",{chat_id:chatId,text:"AVvA / ECONOMICS\n\nЗакупка: "+fmt(cost)+"\nДоставка: "+fmt(shipping)+"\nПрочие расходы: "+fmt(other)+"\nСебестоимость: "+fmt(total)+"\nЦена: "+fmt(price)+"\nРасчётная прибыль: "+fmt(price-total)+"\nМаржа: "+((price-total)/price*100).toFixed(1)+"%\n\nНалоги и комиссии учитывай в прочих расходах."});
+        await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли AvvA\n\n🛍 Закупка: "+fmt(cost)+"\nДоставка: "+fmt(shipping)+"\nПрочие расходы: "+fmt(other)+"\n🧾 Себестоимость: "+fmt(total)+"\nЦена: "+fmt(price)+"\n💰 Расчётная прибыль: "+fmt(price-total)+"\n📈 Маржа: "+((price-total)/price*100).toFixed(1)+"%\n\nНалоги и комиссии учитывай в прочих расходах."});
         return res.status(200).send("OK");
       }
-      if(message.text==="/calc"){await telegram("sendMessage",{chat_id:chatId,text:"Калькулятор AvvA. Введи четыре суммы в сумах: закупка, доставка, прочие расходы, цена продажи.\nПример: /calc 100000 30000 10000 220000"});return res.status(200).send("OK");}
+      if(message.text==="/calc"){await telegram("sendMessage",{chat_id:chatId,text:"💰 Расчёт прибыли\n\nУкажи четыре суммы в сумах:\n1. Закупка\n2. Доставка\n3. Другие расходы\n4. Цена продажи\n\nПример: /calc 100000 30000 10000 220000\n\nЯ покажу себестоимость, прибыль и маржу."});return res.status(200).send("OK");}
       const hide=(message.text||"").match(/^\/hide\s+(\d+)$/);
       if(hide){
         const rows=await db("products?id=eq."+hide[1]+"&status=eq.published","PATCH",{status:"draft"});
