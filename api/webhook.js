@@ -173,7 +173,8 @@ export default async function handler(req, res) {
         if (message.text === "/start" || message.text === "/help") {
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "Добро пожаловать в AVvA Store.\n\nПосмотреть товары: /catalog\nВыбери товар, нажми «Заказать» и отправь данные для доставки."
+            text: "AVvA / THE WARDROBE\n\nMinimal. Street. Identity.\nМужская одежда по предзаказу.\nВыбери свой следующий образ.",
+            reply_markup: { keyboard: [[{text:"/catalog"},{text:"/cart"}],[{text:"/orders"}]], resize_keyboard:true, is_persistent:true }
           });
           return res.status(200).send("OK");
         }
@@ -476,6 +477,10 @@ export default async function handler(req, res) {
           { text: 'Опубликовать', callback_data: `publish:${pendingDraft.id}` },
           { text: 'Отклонить', callback_data: `reject:${pendingDraft.id}` }
         ]] };
+        if (!pendingDraft.photo_file_id) {
+          await telegram('sendMessage', { chat_id: chatId, text: previewText.slice(0, 4000), reply_markup: keyboard });
+          return res.status(200).send('OK');
+        }
         await telegram('sendPhoto', {
           chat_id: chatId,
           photo: pendingDraft.photo_file_id,
@@ -584,7 +589,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      if (!["publish", "reject"].includes(action) || !/^\\d+$/.test(id || "")) {
+      if (!["publish", "reject"].includes(action) || !/^\d+$/.test(id || "")) {
         await telegram("answerCallbackQuery", {
           callback_query_id: query.id,
           text: "Некорректная команда."
