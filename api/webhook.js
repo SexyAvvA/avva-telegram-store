@@ -819,7 +819,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
-      if(["size","color","qty"].includes(action) && /^\\d+$/.test(id||"")){
+      if(["size","color","qty"].includes(action) && /^\d+$/.test(id||"")){
         const rows=await db("order_sessions?id=eq."+encodeURIComponent(id)+"&customer_telegram_id=eq."+encodeURIComponent(chatId)+"&select=*");
         const session=Array.isArray(rows)?rows[0]:null;
         if(!session){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Сессия оформления истекла."});return res.status(200).send("OK");}
@@ -849,7 +849,7 @@ export default async function handler(req, res) {
         }
         await telegram("answerCallbackQuery",{callback_query_id:query.id});return res.status(200).send("OK");
       }
-      if(action==="cancelcheckout" && /^\\d+$/.test(id||"")){
+      if(action==="cancelcheckout" && /^\d+$/.test(id||"")){
         await db("order_sessions?id=eq."+encodeURIComponent(id)+"&customer_telegram_id=eq."+encodeURIComponent(chatId),"DELETE");
         await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Оформление отменено."});
         await telegram("sendMessage",{chat_id:chatId,text:"Оформление отменено. Товары остались в корзине."});
