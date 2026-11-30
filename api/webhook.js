@@ -455,6 +455,23 @@ export default async function handler(req, res) {
         await telegram("sendMessage",{chat_id:chatId,text:rows.length?"Товар скрыт из витрины. Публикация в канале не удалена.":"Опубликованный товар не найден."});
         return res.status(200).send("OK");
       }
+      if (chatId === owner && message.chat?.type === "private" && (message.text === "/branding" || /^\/avatar(?:_channel|_bot)?$/.test(message.caption||""))) {
+        if(message.text==="/branding"){
+          await telegram("sendMessage",{chat_id:chatId,text:"AvvA / IDENTITY\n\nОтправь квадратное фото с подписью /avatar_channel для канала или /avatar_bot для бота. /avatar — для обоих."});
+        } else {
+          const photo=message.photo?.at(-1)?.file_id;
+          if(!photo){await telegram("sendMessage",{chat_id:chatId,text:"Отправь изображение как фото с нужной подписью."});return res.status(200).send("OK");}
+          const results=[];
+          if(message.caption!=="/avatar_bot"){
+            try{await telegram("setChatPhoto",{chat_id:process.env.CHANNEL_ID,photo});results.push("Канал: аватарка обновлена.");}catch(e){results.push("Канал: Telegram отклонил изменение.");}
+          }
+          if(message.caption!=="/avatar_channel"){
+            try{await telegram("setMyProfilePhoto",{photo:{type:"static",photo}});results.push("Бот: аватарка обновлена.");}catch(e){results.push("Бот: Telegram отклонил изменение. Используй BotFather.");}
+          }
+          await telegram("sendMessage",{chat_id:chatId,text:results.join("\n")});
+        }
+        return res.status(200).send("OK");
+      }
       const statusMatch = (message.text || "").match(/^\/orderstatus\s+(\d+)\s+(awaiting_payment|paid|processing|shipped|delivered|cancelled|refunded|payment_failed)$/i);
       if (statusMatch) {
         const orderNo = statusMatch[1];
