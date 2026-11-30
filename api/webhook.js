@@ -806,16 +806,15 @@ export default async function handler(req, res) {
       }
 
       if (action === "checkout") {
-        const items = await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&select=id");
-        if (!Array.isArray(items) || items.length === 0) {
-          await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Корзина пуста." });
-          return res.status(200).send("OK");
+        const items=await db("cart_items?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&select=id,product_id,quantity&order=id.asc");
+        if(!items.length){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Корзина пуста."});return res.status(200).send("OK");}
+        const buttons=[];
+        for(const item of items){
+          const rows=await db("products?id=eq."+encodeURIComponent(item.product_id)+"&status=eq.published&select=id,title,price_uzs");
+          if(rows[0])buttons.push([{text:rows[0].title.slice(0,45)+" × "+item.quantity,callback_data:"order:"+item.product_id}]);
         }
-        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\nЗаполни данные для доставки одним сообщением, ответив на это сообщение:\n\n👤 Имя и фамилия: ...\n📱 Телефон: ...\n📍 Адрес доставки: ...\n📝 Пожелания к размерам и цветам (необязательно): ...";
-        const sent = await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
-        await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:sent.result.message_id,kind:"cart"}]);
-        await telegram("sendMessage",{chat_id:chatId,text:"Если передумал, можно отменить оформление:",reply_markup:{inline_keyboard:[[{text:"✕ Отменить оформление",callback_data:"cancelcheckout:"+sent.result.message_id}]]}});
-        await telegram("answerCallbackQuery", { callback_query_id: query.id });
+        await telegram("answerCallbackQuery",{callback_query_id:query.id});
+        await telegram("sendMessage",{chat_id:chatId,text:"𝐀𝐯𝐯𝐀\n\n🛍 <b>ОФОРМЛЕНИЕ ЗАКАЗА</b>\n\nВыбери товар для оформления. Размер, цвет и количество выбираются кнопками.\n\nПока каждый товар оформляется отдельно.",parse_mode:"HTML",reply_markup:{inline_keyboard:buttons.concat([[{text:"🔙 В корзину",callback_data:"cartshow:0"}]])}});
         return res.status(200).send("OK");
       }
 
