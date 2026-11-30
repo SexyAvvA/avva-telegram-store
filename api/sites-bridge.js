@@ -23,7 +23,8 @@ export default async function handler(req, res) {
       }).catch(() => null)
     ]);
     return res.status(200).json({ products, orders, notifications, webhook });
-  } catch {
+  } catch (error) {
+    console.error("AvvA bridge dependency unavailable", { status: Number(error?.status) || null, timeout: error?.name === "TimeoutError" });
     return res.status(502).json({ error: 'Store unavailable' });
   }
 }
