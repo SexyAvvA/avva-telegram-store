@@ -28,6 +28,9 @@ async function showCart(chatId){
           }
 
 }
+async function sendPaymentOptions(chatId,orderNo,total){
+  await telegram("sendMessage",{chat_id:chatId,text:"💳 Оплата заказа №"+orderNo+"\n\nСумма: "+Number(total).toLocaleString("ru-RU")+" сум\n\nВыбери карту для перевода. После оплаты отправь фото чека в ответ на сообщение с реквизитами.",reply_markup:{inline_keyboard:[[{text:"UZCARD",callback_data:"pay:uzcard:"+orderNo},{text:"HUMO",callback_data:"pay:humo:"+orderNo},{text:"VISA",callback_data:"pay:visa:"+orderNo}]]}});
+}
 async function sendCustomerCard(chatId,product,preview=false){
   const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   const variants=v=>Array.isArray(v)?v.join(" · "):String(v||"");
@@ -256,6 +259,13 @@ export default async function handler(req, res) {
       const rawText = message.caption || message.text || '';
       const photo = message.photo?.[message.photo.length - 1]?.file_id || null;
 
+      const receiptMarker=(message.reply_to_message?.text||"").match(/AVVA_PAYMENT_RECEIPT:([A-Za-z0-9_-]+)$/);
+      if(chatId!==owner && message.chat.type==="private" && photo && receiptMarker && message.reply_to_message?.from?.is_bot){
+        await telegram("sendPhoto",{chat_id:owner,photo,caption:"🧾 ЧЕК ОБ ОПЛАТЕ AVvA\nЗаказ №"+receiptMarker[1]+"\nПокупатель: "+(message.from?.username?"@"+message.from.username:chatId)+"\nTelegram ID: "+chatId});
+        await telegram("sendMessage",{chat_id:chatId,text:"✅ Чек отправлен владельцу AvvA. Заказ будет отмечен оплаченным после проверки поступления денег."});
+        await telegram("sendMessage",{chat_id:owner,text:"Проверь поступление денег по заказу №"+receiptMarker[1]+". Не подтверждай оплату только по скриншоту."});
+        return res.status(200).send("OK");
+      }
       const photoTarget=(message.reply_to_message?.text||"").match(/AVVA_PHOTO:(\d+)$/);
       if(chatId===owner && message.chat.type==="private" && photo && photoTarget && message.reply_to_message?.from?.is_bot){
         const updated=await db("products?id=eq."+photoTarget[1],"PATCH",{photo_file_id:photo});
@@ -391,8 +401,10 @@ export default async function handler(req, res) {
           const itemSummary = orderItems.map(item => item.product_title + " × " + item.quantity).join("\n");
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + itemSummary + "\n\nИтого без доставки: " + total.toLocaleString("ru-RU") + " сум\nДоставку и варианты товаров подтвердим отдельно.\n\nМенеджер свяжется с тобой."
+            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + itemSummary + "\n\nИтого без доставки: " + total.toLocaleString("ru-RU") + " сум\nДоставку и варианты товаров подтвердим отдельно."
           });
+          await sendPaymentOptions(chatId,orderNo,total);
+          await sendPaymentOptions(chatId,orderNo,total);
           await telegram("sendMessage", {
             chat_id: owner,
             text: "НОВЫЙ ЗАКАЗ AVvA №" + orderNo + "\n\n" + itemSummary + "\nСумма: " + total.toLocaleString("ru-RU") + " сум\n\nИмя: " + name + "\nТелефон: " + phone + "\nАдрес: " + address + "\nКомментарий: " + (note || "нет") + "\nПокупатель: " + (message.from?.username ? "@" + message.from.username : chatId)
@@ -465,7 +477,7 @@ export default async function handler(req, res) {
           const orderNo = order.order_number || order.id;
           await telegram("sendMessage", {
             chat_id: chatId,
-            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + product.title + "\nКоличество: " + quantity + "\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\n📦 Доставка: согласуем отдельно.\n\nМенеджер свяжется с тобой для подтверждения заказа и оплаты."
+            text: "Заявка AVvA №" + orderNo + " принята!\n\n" + product.title + "\nКоличество: " + quantity + "\nСумма товара: " + total.toLocaleString("ru-RU") + " сум\n📦 Доставка: согласуем отдельно."
           });
           await telegram("sendMessage", {
             chat_id: owner,
@@ -775,6 +787,21 @@ export default async function handler(req, res) {
         await db("cart_items?id=eq." + encodeURIComponent(id) + "&customer_telegram_id=eq." + encodeURIComponent(chatId), "DELETE");
         await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Удалено из корзины" });
         await showCart(chatId);
+        return res.status(200).send("OK");
+      }
+
+      if(action==="pay"){
+        const parts=String(query.data||"").split(":");
+        const method=parts[1],orderNo=parts[2];
+        const cards={uzcard:process.env.UZCARD_NUMBER,humo:process.env.HUMO_NUMBER,visa:process.env.VISA_NUMBER};
+        const labels={uzcard:"UZCARD",humo:"HUMO",visa:"VISA"};
+        const number=cards[method];
+        if(!number||!/^\\d{16}$/.test(String(number))){
+          await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Этот способ оплаты пока недоступен.",show_alert:true});
+          return res.status(200).send("OK");
+        }
+        await telegram("answerCallbackQuery",{callback_query_id:query.id});
+        await telegram("sendMessage",{chat_id:chatId,text:"💳 "+labels[method]+"\n\nРеквизиты для перевода:\n"+String(number).replace(/(\\d{4})(?=\\d)/g,"$1 ")+"\n\nСумма заказа указана в предыдущем сообщении. После перевода отправь фото чека ответом на это сообщение.\n\nAVVA_PAYMENT_RECEIPT:"+orderNo,reply_markup:{force_reply:true,selective:true}});
         return res.status(200).send("OK");
       }
 
