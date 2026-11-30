@@ -355,7 +355,7 @@ export default async function handler(req, res) {
             await telegram("sendMessage", { chat_id: chatId, text: "Этот товар больше недоступен. Открой /catalog, чтобы выбрать другой." });
             return res.status(200).send("OK");
           }
-          if ((product.sizes || []).length && !(product.sizes || []).some(v => String(v).trim().toLowerCase() === size.trim().toLowerCase()) || (product.colors || []).length && !(product.colors || []).some(v => String(v).trim().toLowerCase() === color.trim().toLowerCase())) {
+          if ((product.sizes || []).length && !(product.sizes || []).some(v => String(v).trim().toLowerCase() === String(size||"").trim().toLowerCase()) || (product.colors || []).length && !(product.colors || []).some(v => String(v).trim().toLowerCase() === String(color||"").trim().toLowerCase())) {
             await telegram("sendMessage", {chat_id:chatId,text:"Выбери доступный размер и цвет: "+(product.sizes||[]).join(" / ")+"; "+(product.colors||[]).join(" / ")+". Ответь повторно на исходное сообщение оформления заказа."});
             return res.status(200).send("OK");
           }
@@ -756,6 +756,7 @@ export default async function handler(req, res) {
       }
 
       if (action === "publish") {
+        if (/^__AWAITING_PRODUCT_DETAILS__|(?:^|\n)\s*\/(?:setprice|channel_banner|avatar|cancel|admin)\b/i.test(draft.text||"")) { await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Некорректный черновик. Создай новый.",show_alert:true}); return res.status(200).send("OK"); }
         const claimed = await db(
           `drafts?id=eq.${encodeURIComponent(id)}&status=eq.draft&select=id`,
           "PATCH",
