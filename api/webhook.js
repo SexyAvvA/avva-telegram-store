@@ -1,12 +1,13 @@
 async function sendCustomerCard(chatId,product,preview=false){
-        const caption = "AvvA / COLLECTION\n\n"+product.title+"\n\n"+(product.description||"").split("Предзаказ:")[0].trim()+(preview?"\n\n🧪 Демонстрация · фото для примера":"")+"\n\n🎨 Цвет: "+((product.colors||[]).join(" / ")||"уточняется")+"\n📏 Размеры: "+((product.sizes||[]).join(" / ")||"уточняются")+"\n🧵 Состав: "+(product.material||"уточняется")+"\n\n🏷 "+Number(product.price_uzs).toLocaleString("ru-RU")+" сум\n📦 Предзаказ\n\nAVvA — Wear your identity.";
-        const keyboard = preview ? {inline_keyboard:[[{text:"🛒 В корзину · тест",callback_data:"previewnoop:0"}],[{text:"📦 Оформить заказ · тест",callback_data:"previewnoop:0"}]]} : { inline_keyboard: [[{ text: "🛒 В корзину", callback_data: "add:" + product.id }], [{ text: "📦 Оформить заказ", callback_data: "order:" + product.id }]] };
-        if (product.photo_file_id) {
-          await telegram("sendPhoto", { chat_id: chatId, photo: product.photo_file_id, caption: caption.slice(0, 1024), reply_markup: keyboard });
-        } else {
-          await telegram("sendMessage", { chat_id: chatId, text: caption.slice(0, 4000), reply_markup: keyboard });
-        }
-
+  const esc=v=>String(v??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const variants=v=>Array.isArray(v)?v.join(" · "):String(v||"");
+  const copy=({1796000000001:"Выразительный объём и свободный силуэт. Основа многослойных образов.",1796000000002:"Чистые линии и расслабленная посадка. Легко сочетать с повседневным гардеробом.",1796000000003:"Винтажная эстетика для расслабленных городских образов."})[product.id]||String(product.description||"").split("Предзаказ:")[0].trim();
+  const caption="AvvA / КОЛЛЕКЦИЯ\n\n<b>"+esc(product.title)+"</b>\n"+esc(copy.slice(0,250))+"\n\n🎨 Цвет — "+esc(variants(product.colors)||"уточняется")+"\n📐 Размеры — "+esc(variants(product.sizes)||"уточняются")+"\n🧵 Состав — "+esc(product.material||"уточняется")+"\n👕 Посадка — "+esc(product.fit||"уточняется")+"\n\n<b>"+Number(product.price_uzs).toLocaleString("ru-RU")+" сум</b>\n📦 Под заказ · наличие уточняется\n\n<i>AVvA — Wear your identity.</i>"+(preview?"\n\n<i>Предпросмотр · фото для примера</i>":"");
+  const keyboard={inline_keyboard:[[{text:"🛍 Добавить в корзину",callback_data:preview?"previewnoop:0":"add:"+product.id}],[{text:"✨ Оформить предзаказ",callback_data:preview?"previewnoop:0":"order:"+product.id}]]};
+  if(product.photo_file_id){
+    try{await telegram("sendPhoto",{chat_id:chatId,photo:product.photo_file_id,caption,parse_mode:"HTML",reply_markup:keyboard});return;}catch(e){console.error("Product photo unavailable",product.id);}
+  }
+  await telegram("sendMessage",{chat_id:chatId,text:caption,parse_mode:"HTML",reply_markup:keyboard});
 }
 const TG = `https://api.telegram.org/bot${process.env.BOT_TOKEN}`;
 
