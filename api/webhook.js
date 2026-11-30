@@ -1,3 +1,73 @@
+
+const checkoutPath=id=>"order_sessions?customer_telegram_id=eq."+encodeURIComponent(id)+"&kind=eq.cart&prompt_message_id=eq.-1";
+async function guidedCart(chatId,owner,message,query){
+ const path=checkoutPath(chatId), rows=await db(path), session=rows[0], state=session?.checkout_state;
+ const action=query?.data||"";
+ const say=(text,keyboard)=>telegram("sendMessage",{chat_id:chatId,text,reply_markup:keyboard});
+ const kb=buttons=>({inline_keyboard:buttons});
+ const cancel=[{text:"❌ Отмена",callback_data:"gc:cancel"}];
+ const save=async()=>db(path,"PATCH",{checkout_state:state});
+ const fmt=n=>Number(n).toLocaleString("ru-RU")+" сум";
+ const menu={keyboard:[[{text:"✨ Новинки"},{text:"🛒 Корзина"}],[{text:"📦 Мои заказы"},{text:"💬 Поддержка"}]],resize_keyboard:true};
+ async function show(){
+  if(state.step==="size"||state.step==="color"){
+   const p=state.items[state.index], key=state.step==="size"?"sizes":"colors", vals=p[key].length?p[key]:["Уточнить"];
+   await say("𝐀𝐯𝐯𝐀 · ОФОРМЛЕНИЕ\n\nТовар "+(state.index+1)+" из "+state.items.length+"\n"+p.title+" × "+p.quantity+"\n\n"+(key==="sizes"?"📐 Выбери размер":"🎨 Выбери цвет"),kb(vals.map((v,i)=>[{text:v,callback_data:"gc:pick:"+i}]).concat([[{text:"🔙 Назад",callback_data:"gc:back"}],cancel])));
+  }else if(state.step==="name")await say("👤 Как тебя зовут?\n\nВведи имя и фамилию.",kb([[{text:"🔙 Назад",callback_data:"gc:back"}],cancel]));
+  else if(state.step==="phone")await say("📱 Номер телефона\n\nНажми кнопку или введи номер вручную.",{keyboard:[[{text:"📱 Отправить номер",request_contact:true}],[{text:"🔙 Назад"},{text:"❌ Отмена"}]],resize_keyboard:true,one_time_keyboard:true});
+  else if(state.step==="address")await say("📍 Куда доставить заказ?\n\nНапиши город, улицу и номер дома.",{keyboard:[[{text:"🔙 Назад"},{text:"❌ Отмена"}]],resize_keyboard:true});
+  else if(state.step==="review")await say("𝐀𝐯𝐯𝐀 · ТВОЙ ЗАКАЗ\n\n"+state.items.map(p=>p.title+" × "+p.quantity+"\n"+p.size+" / "+p.color+" — "+fmt(p.price*p.quantity)).join("\n\n")+"\n\n👤 "+state.name+"\n📱 "+state.phone+"\n📍 "+state.address+"\n\n💰 Товары: "+fmt(state.items.reduce((n,p)=>n+p.price*p.quantity,0))+"\nДоставка уточняется до оплаты.",kb([[{text:"✅ Подтвердить заказ",callback_data:"gc:confirm"}],[{text:"🔙 Назад",callback_data:"gc:back"}],cancel]));
+ }
+ if(action==="checkout:0"){
+  const cart=await db("cart_items?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&select=id,product_id,quantity&order=id.asc");
+  const items=[];
+  for(const c of cart){const p=(await db("products?id=eq."+c.product_id+"&status=eq.published&price_uzs=gt.0&select=*"))[0];if(!p){await say("Один из товаров недоступен. Обнови корзину.");return true;}items.push({cartId:c.id,id:p.id,title:p.title,price:Number(p.price_uzs),quantity:Number(c.quantity),sizes:p.sizes||[],colors:p.colors||[]});}
+  if(!items.length){await say("Корзина пуста.");return true;}
+  const init={step:"size",index:0,items};
+  if(session)await db(path,"PATCH",{checkout_state:init});else await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:-1,kind:"cart",checkout_state:init}]);
+  return guidedCart(chatId,owner,null,{data:"gc:show"});
+ }
+ if(!state)return false;
+ const input=message?.text?.trim()||"";
+ if(action==="gc:cancel"||input==="❌ Отмена"||input==="/cancel"||input==="/start"){await db(path,"DELETE");await say("Оформление отменено. Корзина сохранена.",menu);return true;}
+ if(action==="gc:show"){await show();return true;}
+ if(action==="gc:back"||input==="🔙 Назад"){
+  if(state.step==="size"){if(state.index>0){state.index--;state.step="color";}else{await db(path,"DELETE");await showCart(chatId);return true;}}
+  else if(state.step==="color")state.step="size";
+  else if(state.step==="name"){state.index=state.items.length-1;state.step="color";}
+  else if(state.step==="phone")state.step="name";
+  else if(state.step==="address")state.step="phone";
+  else if(state.step==="review")state.step="address";
+  await save();await show();return true;
+ }
+ if(action.startsWith("gc:pick:")&&["size","color"].includes(state.step)){
+  const p=state.items[state.index],list=state.step==="size"?p.sizes:p.colors,vals=list.length?list:["Уточнить"],idx=Number(action.split(":")[2]);
+  if(!Number.isInteger(idx)||!vals[idx])return true;
+  if(state.step==="size"){p.size=vals[idx];state.step="color";}else{p.color=vals[idx];if(state.index+1<state.items.length){state.index++;state.step="size";}else state.step="name";}
+  await save();await show();return true;
+ }
+ if(message&&state.step==="name"){if(input.length<2||input.length>100){await say("Введи имя и фамилию.");return true;}state.name=input;state.step="phone";await save();await show();return true;}
+ if(message&&state.step==="phone"){const phone=message.contact?.user_id===message.from?.id?message.contact.phone_number:input;if(!/^\+?[0-9 ()-]{7,20}$/.test(phone||"")){await say("Введи корректный номер телефона.");return true;}state.phone=phone;state.step="address";await save();await show();return true;}
+ if(message&&state.step==="address"){if(input.length<5||input.length>500){await say("Укажи полный адрес.");return true;}state.address=input;state.step="review";await save();await say("Проверь данные заказа.",{remove_keyboard:true});await show();return true;}
+ if(action==="gc:confirm"&&state.step==="review"){
+  for(const p of state.items){const current=(await db("products?id=eq."+p.id+"&status=eq.published&select=price_uzs,sizes,colors"))[0];if(!current||Number(current.price_uzs)!==p.price||(current.sizes?.length&&!current.sizes.includes(p.size))||(current.colors?.length&&!current.colors.includes(p.color))){await say("Товар или цена изменились. Отмени оформление и начни снова.");return true;}}
+  const total=state.items.reduce((n,p)=>n+p.price*p.quantity,0);
+  const claim=await db(path+"&checkout_state->>step=eq.review","PATCH",{checkout_state:{...state,step:"saving"}});
+  if(!claim.length)return true;
+  let order;
+  try{
+   order=(await db("orders","POST",[{customer_telegram_id:chatId,customer_name:state.name,customer_phone:state.phone,delivery_address:state.address,subtotal_uzs:total,delivery_fee_uzs:0,total_uzs:total,status:"awaiting_payment",payment_status:"unpaid"}]))[0];
+   await db("order_items","POST",state.items.map(p=>({order_id:order.id,product_id:p.id,product_title:p.title,size:p.size==="Уточнить"?null:p.size,color:p.color==="Уточнить"?null:p.color,quantity:p.quantity,unit_price_uzs:p.price,line_total_uzs:p.price*p.quantity})));
+  }catch(e){if(order?.id)await db("orders?id=eq."+order.id,"DELETE");await save();throw e;}
+  await db(path,"DELETE");
+  for(const p of state.items)await db("cart_items?id=eq."+p.cartId+"&customer_telegram_id=eq."+encodeURIComponent(chatId)+"&quantity=eq."+p.quantity,"DELETE");
+  await say("✅ Заказ №"+order.order_number+" принят.\n\nМенеджер подтвердит наличие и стоимость доставки. Пока не переводи деньги.",menu);
+  await telegram("sendMessage",{chat_id:owner,text:"📦 Новый заказ №"+order.order_number+"\n\n"+state.items.map(p=>p.title+" × "+p.quantity+" / "+p.size+" / "+p.color).join("\n")+"\n\n"+fmt(total)+" без доставки\n"+state.name+"\n"+state.phone+"\n"+state.address});
+  return true;
+ }
+ if(message||action.startsWith("gc:")){await show();return true;}
+ return false;
+}
 async function showCart(chatId){
           const cartRows = await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId) + "&order=id.asc&select=id,product_id,quantity");
           if (!Array.isArray(cartRows) || cartRows.length === 0) {
@@ -287,6 +357,7 @@ export default async function handler(req, res) {
         return res.status(200).send("OK");
       }
 
+      if(chatId!==owner && message.chat.type==="private" && await guidedCart(chatId,owner,message,null))return res.status(200).send("OK");
       if (chatId !== owner) {
         const menuMap={"✨ Новинки":"/catalog","🛒 Корзина":"/cart","📦 Мои заказы":"/orders"};
         if(menuMap[message.text]) message.text=menuMap[message.text];
@@ -796,27 +867,16 @@ export default async function handler(req, res) {
         const cards={uzcard:process.env.UZCARD_NUMBER,humo:process.env.HUMO_NUMBER,visa:process.env.VISA_NUMBER};
         const labels={uzcard:"UZCARD",humo:"HUMO",visa:"VISA"};
         const number=cards[method];
-        if(!number||!/^\\d{16}$/.test(String(number))){
+        if(!number||!/^\d{16}$/.test(String(number))){
           await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Этот способ оплаты пока недоступен.",show_alert:true});
           return res.status(200).send("OK");
         }
         await telegram("answerCallbackQuery",{callback_query_id:query.id});
-        await telegram("sendMessage",{chat_id:chatId,text:"💳 "+labels[method]+"\n\nРеквизиты для перевода:\n"+String(number).replace(/(\\d{4})(?=\\d)/g,"$1 ")+"\n\nСумма заказа указана в предыдущем сообщении. После перевода отправь фото чека ответом на это сообщение.\n\nAVVA_PAYMENT_RECEIPT:"+orderNo,reply_markup:{force_reply:true,selective:true}});
+        await telegram("sendMessage",{chat_id:chatId,text:"💳 "+labels[method]+"\n\nРеквизиты для перевода:\n"+String(number).replace(/(\d{4})(?=\d)/g,"$1 ")+"\n\nСумма заказа указана в предыдущем сообщении. После перевода отправь фото чека ответом на это сообщение.\n\nAVVA_PAYMENT_RECEIPT:"+orderNo,reply_markup:{force_reply:true,selective:true}});
         return res.status(200).send("OK");
       }
 
-      if (action === "checkout") {
-        const items=await db("cart_items?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&select=id,product_id,quantity&order=id.asc");
-        if(!items.length){await telegram("answerCallbackQuery",{callback_query_id:query.id,text:"Корзина пуста."});return res.status(200).send("OK");}
-        const buttons=[];
-        for(const item of items){
-          const rows=await db("products?id=eq."+encodeURIComponent(item.product_id)+"&status=eq.published&select=id,title,price_uzs");
-          if(rows[0])buttons.push([{text:rows[0].title.slice(0,45)+" × "+item.quantity,callback_data:"order:"+item.product_id}]);
-        }
-        await telegram("answerCallbackQuery",{callback_query_id:query.id});
-        await telegram("sendMessage",{chat_id:chatId,text:"𝐀𝐯𝐯𝐀\n\n🛍 <b>ОФОРМЛЕНИЕ ЗАКАЗА</b>\n\nВыбери товар для оформления. Размер, цвет и количество выбираются кнопками.\n\nПока каждый товар оформляется отдельно.",parse_mode:"HTML",reply_markup:{inline_keyboard:buttons.concat([[{text:"🔙 В корзину",callback_data:"cartshow:0"}]])}});
-        return res.status(200).send("OK");
-      }
+      if((action==="checkout"||action==="gc")&&query.message?.chat?.type==="private"&&String(query.from?.id)===chatId&&chatId!==owner){await telegram("answerCallbackQuery",{callback_query_id:query.id});await guidedCart(chatId,owner,null,query);return res.status(200).send("OK");}
 
       if(["size","color","qty"].includes(action) && /^\d+$/.test(id||"")){
         const rows=await db("order_sessions?id=eq."+encodeURIComponent(id)+"&customer_telegram_id=eq."+encodeURIComponent(chatId)+"&select=*");
