@@ -339,8 +339,9 @@ export default async function handler(req, res) {
           return res.status(200).send("OK");
         }
 
-        const orderReply = message.reply_to_message?.text || "";
-        if (message.reply_to_message?.from?.is_bot && orderReply.includes("AVVA_ORDER_CART")) {
+        const orderSessionRows = message.reply_to_message?.from?.is_bot ? await db("order_sessions?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&prompt_message_id=eq."+encodeURIComponent(message.reply_to_message.message_id)+"&select=*") : [];
+        const orderSession = Array.isArray(orderSessionRows) ? orderSessionRows[0] : null;
+        if (orderSession?.kind === "cart") {
           const name = orderField(rawText, "Имя");
           const phone = orderField(rawText, "Телефон");
           const address = orderField(rawText, "Адрес");
@@ -397,13 +398,13 @@ export default async function handler(req, res) {
             throw itemError;
           }
           await db("cart_items?customer_telegram_id=eq." + encodeURIComponent(chatId), "DELETE");
+          await db("order_sessions?customer_telegram_id=eq."+encodeURIComponent(chatId)+"&prompt_message_id=eq."+encodeURIComponent(message.reply_to_message.message_id),"DELETE");
           const orderNo = order.order_number || order.id;
           const itemSummary = orderItems.map(item => item.product_title + " × " + item.quantity).join("\n");
           await telegram("sendMessage", {
             chat_id: chatId,
             text: "Заявка AVvA №" + orderNo + " принята!\n\n" + itemSummary + "\n\nИтого без доставки: " + total.toLocaleString("ru-RU") + " сум\nДоставку и варианты товаров подтвердим отдельно."
           });
-          await sendPaymentOptions(chatId,orderNo,total);
           await sendPaymentOptions(chatId,orderNo,total);
           await telegram("sendMessage", {
             chat_id: owner,
@@ -412,9 +413,8 @@ export default async function handler(req, res) {
           return res.status(200).send("OK");
         }
 
-        const productMarker = orderReply.match(/AVVA_ORDER_PRODUCT:(\d+)/);
-        if (message.reply_to_message?.from?.is_bot && productMarker) {
-          const productId = productMarker[1];
+        if (orderSession?.kind === "product" && orderSession.product_id) {
+          const productId = String(orderSession.product_id);
           const name = orderField(rawText, "Имя");
           const phone = orderField(rawText, "Телефон");
           const address = orderField(rawText, "Адрес");
@@ -811,8 +811,9 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Корзина пуста." });
           return res.status(200).send("OK");
         }
-        const prompt = "Оформление заказа AVvA\nAVVA_ORDER_CART\n\nОтветь на это сообщение:\nИмя: ...\nТелефон: +998...\nАдрес: ...\nКомментарий: размеры и цвета по товарам (если нужно)";
-        await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
+        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\nПочти готово! Отправь одним сообщением данные для доставки:\n\n👤 Имя и фамилия: ...\n📱 Телефон: +998 ...\n📍 Адрес доставки: ...\n📝 Пожелания к размерам и цветам: ...\n\nПример:\nИмя и фамилия: Али Алиев\nТелефон: +998 90 123 45 67\nАдрес: Ташкент, Мирзо-Улугбекский район\nПожелания: чёрная футболка, размер L";
+        const sent = await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
+        await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:sent.result.message_id,kind:"cart"}]);
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
       }
@@ -842,8 +843,9 @@ export default async function handler(req, res) {
           await telegram("answerCallbackQuery", { callback_query_id: query.id, text: "Товар недоступен." });
           return res.status(200).send("OK");
         }
-        const prompt = "Оформление заказа AVvA\nAVVA_ORDER_PRODUCT:" + product.id + "\n\nТовар: " + product.title + "\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум\nРазмеры: " + ((product.sizes || []).join(", ") || "уточнить у менеджера") + "\nЦвета: " + ((product.colors || []).join(", ") || "уточнить у менеджера") + "\n\nОтветь на это сообщение одним сообщением:\nИмя: ...\nТелефон: +998...\nАдрес: ...\nРазмер: ...\nЦвет: ...\nКоличество: 1";
-        await telegram("sendMessage", { chat_id: chatId, text: prompt, reply_markup: { force_reply: true, selective: true } });
+        const prompt = "🛍 ОФОРМЛЕНИЕ ЗАКАЗА\n\n<b>" + product.title + "</b>\nЦена: " + Number(product.price_uzs).toLocaleString("ru-RU") + " сум\n\nРазмеры: " + ((product.sizes || []).join(", ") || "уточним") + "\nЦвета: " + ((product.colors || []).join(", ") || "уточним") + "\n\nЗаполни одним сообщением:\n👤 Имя и фамилия: ...\n📱 Телефон: +998 ...\n📍 Адрес доставки: ...\n📐 Размер: ...\n🎨 Цвет: ...\n🔢 Количество: 1";
+        const sent = await telegram("sendMessage", { chat_id: chatId, text: prompt, parse_mode:"HTML", reply_markup: { force_reply: true, selective: true } });
+        await db("order_sessions","POST",[{customer_telegram_id:chatId,prompt_message_id:sent.result.message_id,kind:"product",product_id:product.id}]);
         await telegram("answerCallbackQuery", { callback_query_id: query.id });
         return res.status(200).send("OK");
       }
